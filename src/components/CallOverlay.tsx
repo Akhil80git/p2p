@@ -53,9 +53,26 @@ export function CallOverlay({
   onToggleSpeaker,
 }: CallOverlayProps) {
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [audioBlocked, setAudioBlocked] = useState(false);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const tryPlayMedia = () => {
+    const audioEl = remoteAudioRef.current;
+    if (audioEl && audioEl.srcObject) {
+      audioEl.muted = false;
+      audioEl.volume = speakerOn ? 1 : 0.35;
+      void audioEl
+        .play()
+        .then(() => setAudioBlocked(false))
+        .catch(() => setAudioBlocked(true));
+    }
+    const vidEl = remoteVideoRef.current;
+    if (vidEl && vidEl.srcObject) {
+      void vidEl.play().catch(() => {});
+    }
+  };
 
   useEffect(() => {
     if (!call.connectedAt) {
@@ -80,9 +97,13 @@ export function CallOverlay({
       }
       audioEl.muted = false;
       audioEl.volume = speakerOn ? 1 : 0.35;
-      void audioEl.play().catch(() => {});
+      void audioEl
+        .play()
+        .then(() => setAudioBlocked(false))
+        .catch(() => setAudioBlocked(true));
     } else {
       audioEl.srcObject = null;
+      setAudioBlocked(false);
     }
   }, [remoteStream, speakerOn, call.phase, minimized]);
 
@@ -151,6 +172,7 @@ export function CallOverlay({
         <div
           role="region"
           aria-label="Active call bar"
+          onPointerDown={tryPlayMedia}
           className="fixed left-1/2 top-[calc(0.65rem+env(safe-area-inset-top))] z-[80] flex w-[min(92vw,340px)] -translate-x-1/2 items-center justify-between gap-2 rounded-full border border-emerald-500/40 bg-zinc-950/92 px-3 py-1.5 text-white shadow-2xl shadow-black/50 backdrop-blur-xl"
         >
           <button
@@ -210,6 +232,7 @@ export function CallOverlay({
           role="dialog"
           aria-modal="true"
           aria-label={`${call.mode === 'video' ? 'Video' : 'Audio'} call with ${call.peerName}`}
+          onPointerDown={tryPlayMedia}
           className="fixed inset-0 z-[80] flex flex-col justify-between overflow-hidden bg-zinc-950 text-white"
         >
           {/* Ambient background or Fullscreen Remote Video */}
@@ -258,6 +281,19 @@ export function CallOverlay({
               <div className="w-10" />
             )}
           </div>
+
+          {audioBlocked && remoteStream && (
+            <div className="relative z-20 mx-auto mt-1">
+              <button
+                type="button"
+                onClick={tryPlayMedia}
+                className="flex items-center gap-1.5 rounded-full bg-amber-400 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 shadow-lg"
+              >
+                <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Tap to enable call audio</span>
+              </button>
+            </div>
+          )}
 
           {/* Center Caller Avatar & Live Status (shown in audio call or before remote video connects) */}
           {(!hasRemoteVideo || call.mode === 'audio') && (

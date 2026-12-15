@@ -257,7 +257,10 @@ export type WirePacket =
   | { type: 'call-accept'; callId: string; mode: CallMode }
   | { type: 'call-decline'; callId: string; reason?: 'declined' | 'busy' }
   | { type: 'call-hangup'; callId: string }
-  | { type: 'call-media-state'; callId: string; muted: boolean; videoOff: boolean };
+  | { type: 'call-media-state'; callId: string; muted: boolean; videoOff: boolean }
+  | { type: 'call-rtc-offer'; callId: string; sdp: string; seq: number }
+  | { type: 'call-rtc-answer'; callId: string; sdp: string; seq: number }
+  | { type: 'call-rtc-ice'; callId: string; candidate: string; seq: number };
 
 export interface ParsedPeerTarget {
   peerId: string;

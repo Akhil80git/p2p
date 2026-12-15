@@ -1352,7 +1352,15 @@ export async function isRemotePushAllowedInGun(
   });
 }
 
-export type GunCallSignalType = 'invite' | 'ringing' | 'accept' | 'decline' | 'hangup';
+export type GunCallSignalType =
+  | 'invite'
+  | 'ringing'
+  | 'accept'
+  | 'decline'
+  | 'hangup'
+  | 'rtc-offer'
+  | 'rtc-answer'
+  | 'rtc-ice';
 
 export interface GunCallSignal {
   callId: string;
@@ -1364,6 +1372,8 @@ export interface GunCallSignal {
   toUsername: string;
   toPeerId: string;
   ts: number;
+  payload?: string;
+  seq?: number;
 }
 
 export function pushCallSignalToGun(signal: GunCallSignal): Promise<boolean> {
@@ -1372,10 +1382,14 @@ export function pushCallSignalToGun(signal: GunCallSignal): Promise<boolean> {
   if (!toUser || !fromUser || !signal.callId) return Promise.resolve(false);
   if (typeof navigator !== 'undefined' && !navigator.onLine) return Promise.resolve(false);
 
+  const hasSeq = typeof signal.seq === 'number' && Number.isFinite(signal.seq) && signal.seq >= 0;
+  const key = hasSeq
+    ? `${signal.callId}_${signal.type}_${signal.seq}`
+    : `${signal.callId}_${signal.type}`;
+
   return trackGunWrite(
     (async () => {
       await ensureRelayConnected(1400);
-      const key = `${signal.callId}_${signal.type}`;
       await gunPutWithTimeout(
         getGunRoot().get('calls').get(toUser).get(key),
         {
@@ -1388,6 +1402,8 @@ export function pushCallSignalToGun(signal: GunCallSignal): Promise<boolean> {
           toUsername: toUser,
           toPeerId: signal.toPeerId,
           ts: signal.ts || Date.now(),
+          payload: typeof signal.payload === 'string' ? signal.payload : '',
+          seq: hasSeq ? signal.seq! : -1,
         },
         900
       );
@@ -1416,11 +1432,13 @@ export function subscribeCallSignalsFromGun(
     const toUsername = typeof rec.toUsername === 'string' ? rec.toUsername.toLowerCase() : '';
     const fromUsername = typeof rec.fromUsername === 'string' ? rec.fromUsername.toLowerCase() : '';
     const ts = typeof rec.ts === 'number' ? rec.ts : 0;
+    const seq = typeof rec.seq === 'number' && rec.seq >= 0 ? rec.seq : undefined;
+    const payload = typeof rec.payload === 'string' && rec.payload ? rec.payload : undefined;
 
     if (!callId || !type || toUsername !== clean || !fromUsername || !ts) return;
     if (Date.now() - ts > 75_000) return;
 
-    const dedupeKey = `${callId}_${type}`;
+    const dedupeKey = seq !== undefined ? `${callId}_${type}_${seq}` : `${callId}_${type}`;
     if (seenKeys.has(dedupeKey)) return;
     seenKeys.add(dedupeKey);
 
@@ -1441,6 +1459,8 @@ export function subscribeCallSignalsFromGun(
       toPeerId:
         typeof rec.toPeerId === 'string' && rec.toPeerId ? rec.toPeerId : `bqr-u-${clean}`,
       ts,
+      payload,
+      seq,
     });
   };
 

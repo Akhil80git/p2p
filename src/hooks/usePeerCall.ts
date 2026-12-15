@@ -9,6 +9,7 @@ import type {
   UserProfile,
 } from '../types';
 import {
+  CALL_ICE_SERVERS,
   callTonePlayer,
   loadCallHistory,
   optimizeOpusSdp,
@@ -95,9 +96,24 @@ export function usePeerCall({
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const mediaConnRef = useRef<MediaConnection | null>(null);
   const bufferedMediaCallRef = useRef<MediaConnection | null>(null);
+  const rtcPcRef = useRef<RTCPeerConnection | null>(null);
+  const pendingRemoteCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
+  const pendingRemoteOfferRef = useRef<{
+    callId: string;
+    peerId: string;
+    peerUsername?: string;
+    mode: CallMode;
+    sdp: RTCSessionDescriptionInit;
+    seq: number;
+  } | null>(null);
+  const processedSignalsRef = useRef<Set<string>>(new Set());
+  const iceSeqRef = useRef(0);
+  const offerSeqRef = useRef(0);
+  const answerSeqRef = useRef(0);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const outgoingTimeoutRef = useRef<number | null>(null);
   const outgoingRetryTimerRef = useRef<number | null>(null);
+  const offerRetryTimerRef = useRef<number | null>(null);
   const reconnectGraceTimerRef = useRef<number | null>(null);
   const mediaCloseGraceTimerRef = useRef<number | null>(null);
   const endedCallIdsRef = useRef<Set<string>>(new Set());
@@ -208,6 +224,10 @@ export function usePeerCall({
       window.clearTimeout(outgoingRetryTimerRef.current);
       outgoingRetryTimerRef.current = null;
     }
+    if (offerRetryTimerRef.current !== null) {
+      window.clearTimeout(offerRetryTimerRef.current);
+      offerRetryTimerRef.current = null;
+    }
     if (reconnectGraceTimerRef.current !== null) {
       window.clearTimeout(reconnectGraceTimerRef.current);
       reconnectGraceTimerRef.current = null;
@@ -244,6 +264,25 @@ export function usePeerCall({
   }, []);
 
   const cleanupMediaConnections = useCallback(() => {
+    const pc = rtcPcRef.current;
+    rtcPcRef.current = null;
+    if (pc) {
+      try {
+        pc.ontrack = null;
+        pc.onicecandidate = null;
+        pc.oniceconnectionstatechange = null;
+        pc.onconnectionstatechange = null;
+        pc.close();
+      } catch {
+        // Ignore RTCPeerConnection close error
+      }
+    }
+    pendingRemoteCandidatesRef.current = [];
+    pendingRemoteOfferRef.current = null;
+    iceSeqRef.current = 0;
+    offerSeqRef.current = 0;
+    answerSeqRef.current = 0;
+
     const mc = mediaConnRef.current;
     mediaConnRef.current = null;
     if (mc) {
@@ -286,7 +325,9 @@ export function usePeerCall({
       peerUsername: string | undefined,
       packet: CallWirePacket,
       gunType?: GunCallSignal['type'],
-      mode: CallMode = 'audio'
+      mode: CallMode = 'audio',
+      payload?: string,
+      seq?: number
     ) => {
       sendCallPacket(peerId, packet);
       const user = currentUserRef.current;
@@ -302,6 +343,8 @@ export function usePeerCall({
           toUsername: targetUser,
           toPeerId: peerId,
           ts: Date.now(),
+          payload,
+          seq,
         });
       }
     },
@@ -446,10 +489,337 @@ export function usePeerCall({
       setVideoOff(true);
       return stream;
     } catch {
-      showTempError('Allow microphone permission to make audio calls.');
-      return null;
+      try {
+        const fallbackAudio = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: false,
+        });
+        setVideoOff(true);
+        return fallbackAudio;
+      } catch {
+        showTempError('Allow microphone permission to make audio calls.');
+        return null;
+      }
     }
   }, [showTempError]);
+
+  const markCallConnected = useCallback((callId: string) => {
+    if (reconnectGraceTimerRef.current !== null) {
+      window.clearTimeout(reconnectGraceTimerRef.current);
+      reconnectGraceTimerRef.current = null;
+    }
+    if (mediaCloseGraceTimerRef.current !== null) {
+      window.clearTimeout(mediaCloseGraceTimerRef.current);
+      mediaCloseGraceTimerRef.current = null;
+    }
+    if (outgoingTimeoutRef.current !== null) {
+      window.clearTimeout(outgoingTimeoutRef.current);
+      outgoingTimeoutRef.current = null;
+    }
+    if (offerRetryTimerRef.current !== null) {
+      window.clearTimeout(offerRetryTimerRef.current);
+      offerRetryTimerRef.current = null;
+    }
+    callTonePlayer.stop();
+    setActiveCall((prev) => {
+      if (!prev || prev.callId !== callId) return prev;
+      return {
+        ...prev,
+        phase: 'connected',
+        connectedAt: prev.connectedAt ?? Date.now(),
+        statusText: undefined,
+      };
+    });
+  }, []);
+
+  const syncRemoteTracksFromPc = useCallback(
+    (pc: RTCPeerConnection, callId: string, extraTrack?: MediaStreamTrack) => {
+      if (activeCallRef.current?.callId !== callId) return;
+      const tracks: MediaStreamTrack[] = [];
+      const seenIds = new Set<string>();
+      for (const receiver of pc.getReceivers()) {
+        if (receiver.track && receiver.track.readyState !== 'ended' && !seenIds.has(receiver.track.id)) {
+          seenIds.add(receiver.track.id);
+          tracks.push(receiver.track);
+        }
+      }
+      if (extraTrack && extraTrack.readyState !== 'ended' && !seenIds.has(extraTrack.id)) {
+        tracks.push(extraTrack);
+      }
+      if (tracks.length > 0) {
+        const ms = new MediaStream(tracks);
+        remoteStreamRef.current = ms;
+        setRemoteStream(ms);
+        if (tracks.some((t) => t.kind === 'video')) {
+          setActiveCall((prev) =>
+            prev && prev.callId === callId && prev.mode === 'audio'
+              ? { ...prev, mode: 'video' }
+              : prev
+          );
+        }
+      }
+    },
+    []
+  );
+
+  const flushPendingRemoteCandidates = useCallback(async (pc: RTCPeerConnection) => {
+    const queued = pendingRemoteCandidatesRef.current;
+    if (queued.length === 0) return;
+    pendingRemoteCandidatesRef.current = [];
+    for (const candidate of queued) {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch {
+        // Ignore stale candidate errors
+      }
+    }
+  }, []);
+
+  const createOrGetRtcPc = useCallback(
+    (callId: string, peerId: string, peerUsername: string | undefined, mode: CallMode) => {
+      if (rtcPcRef.current && rtcPcRef.current.signalingState !== 'closed') {
+        return rtcPcRef.current;
+      }
+
+      const pc = new RTCPeerConnection({ iceServers: CALL_ICE_SERVERS });
+      rtcPcRef.current = pc;
+
+      const local = localStreamRef.current;
+      if (local) {
+        for (const track of local.getTracks()) {
+          pc.addTrack(track, local);
+        }
+      }
+
+      pc.ontrack = (event) => {
+        if (activeCallRef.current?.callId !== callId) return;
+        syncRemoteTracksFromPc(pc, callId, event.track);
+        markCallConnected(callId);
+      };
+
+      pc.onicecandidate = (event) => {
+        if (!event.candidate || activeCallRef.current?.callId !== callId) return;
+        const json = JSON.stringify(event.candidate.toJSON());
+        const seq = iceSeqRef.current;
+        iceSeqRef.current += 1;
+        sendSignalDual(
+          peerId,
+          peerUsername,
+          { type: 'call-rtc-ice', callId, candidate: json, seq },
+          'rtc-ice',
+          mode,
+          json,
+          seq
+        );
+      };
+
+      const handleIceOrConnState = () => {
+        const cur = activeCallRef.current;
+        if (!cur || cur.callId !== callId || endedCallIdsRef.current.has(callId)) return;
+        const iceState = pc.iceConnectionState;
+        const connState = pc.connectionState;
+
+        if (
+          iceState === 'connected' ||
+          iceState === 'completed' ||
+          connState === 'connected'
+        ) {
+          syncRemoteTracksFromPc(pc, callId);
+          markCallConnected(callId);
+          return;
+        }
+
+        if (iceState === 'disconnected' || connState === 'disconnected') {
+          setActiveCall((prev) =>
+            prev && prev.callId === callId
+              ? { ...prev, phase: 'reconnecting', statusText: 'Reconnecting…' }
+              : prev
+          );
+          try {
+            pc.restartIce?.();
+          } catch {
+            // Ignore unsupported restartIce
+          }
+          if (reconnectGraceTimerRef.current === null) {
+            reconnectGraceTimerRef.current = window.setTimeout(() => {
+              reconnectGraceTimerRef.current = null;
+              const latest = activeCallRef.current;
+              if (!latest || latest.callId !== callId) return;
+              if (
+                pc.iceConnectionState === 'failed' ||
+                pc.iceConnectionState === 'closed' ||
+                pc.connectionState === 'failed'
+              ) {
+                finalizeCallEnd(callId, 'ended', true);
+              }
+            }, 15_000);
+          }
+          return;
+        }
+
+        if (iceState === 'failed' || connState === 'failed') {
+          try {
+            pc.restartIce?.();
+          } catch {
+            // Ignore
+          }
+          if (reconnectGraceTimerRef.current === null) {
+            reconnectGraceTimerRef.current = window.setTimeout(() => {
+              reconnectGraceTimerRef.current = null;
+              const latest = activeCallRef.current;
+              if (!latest || latest.callId !== callId) return;
+              if (pc.iceConnectionState === 'failed' || pc.connectionState === 'failed') {
+                finalizeCallEnd(callId, 'ended', true);
+              }
+            }, 8000);
+          }
+        }
+      };
+
+      pc.oniceconnectionstatechange = handleIceOrConnState;
+      pc.onconnectionstatechange = handleIceOrConnState;
+
+      return pc;
+    },
+    [finalizeCallEnd, markCallConnected, sendSignalDual, syncRemoteTracksFromPc]
+  );
+
+  const sendWebRtcOffer = useCallback(
+    async (
+      peerId: string,
+      peerUsername: string | undefined,
+      callId: string,
+      mode: CallMode,
+      iceRestart = false
+    ) => {
+      const cur = activeCallRef.current;
+      if (!cur || cur.callId !== callId || !localStreamRef.current) return;
+
+      const pc = createOrGetRtcPc(callId, peerId, peerUsername, mode);
+      try {
+        const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
+        const tunedSdp = optimizeOpusSdp(offer.sdp || '');
+        const localDesc: RTCSessionDescriptionInit = { type: offer.type, sdp: tunedSdp };
+        await pc.setLocalDescription(localDesc);
+
+        const serialized = JSON.stringify(pc.localDescription?.toJSON?.() ?? localDesc);
+        const seq = offerSeqRef.current;
+        offerSeqRef.current += 1;
+
+        sendSignalDual(
+          peerId,
+          peerUsername,
+          { type: 'call-rtc-offer', callId, sdp: serialized, seq },
+          'rtc-offer',
+          mode,
+          serialized,
+          seq
+        );
+
+        if (offerRetryTimerRef.current !== null) {
+          window.clearTimeout(offerRetryTimerRef.current);
+        }
+        offerRetryTimerRef.current = window.setTimeout(() => {
+          offerRetryTimerRef.current = null;
+          const latest = activeCallRef.current;
+          if (
+            latest &&
+            latest.callId === callId &&
+            latest.phase === 'connecting' &&
+            !remoteStreamRef.current &&
+            offerSeqRef.current < 3
+          ) {
+            void sendWebRtcOffer(peerId, peerUsername, callId, mode, true);
+          }
+        }, 4500);
+      } catch {
+        // Fallback or transient SDP error handled by reconnect/retry
+      }
+    },
+    [createOrGetRtcPc, sendSignalDual]
+  );
+
+  const processIncomingOffer = useCallback(
+    async (params: {
+      callId: string;
+      peerId: string;
+      peerUsername?: string;
+      mode: CallMode;
+      sdp: RTCSessionDescriptionInit;
+      seq: number;
+    }) => {
+      const cur = activeCallRef.current;
+      if (!cur || cur.callId !== params.callId) return;
+
+      if (!localStreamRef.current) {
+        pendingRemoteOfferRef.current = params;
+        return;
+      }
+
+      const pc = createOrGetRtcPc(params.callId, params.peerId, params.peerUsername, params.mode);
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(params.sdp));
+        await flushPendingRemoteCandidates(pc);
+
+        const answer = await pc.createAnswer();
+        const tunedSdp = optimizeOpusSdp(answer.sdp || '');
+        const localDesc: RTCSessionDescriptionInit = { type: answer.type, sdp: tunedSdp };
+        await pc.setLocalDescription(localDesc);
+
+        const serialized = JSON.stringify(pc.localDescription?.toJSON?.() ?? localDesc);
+        const seq = answerSeqRef.current;
+        answerSeqRef.current += 1;
+
+        sendSignalDual(
+          params.peerId,
+          params.peerUsername,
+          { type: 'call-rtc-answer', callId: params.callId, sdp: serialized, seq },
+          'rtc-answer',
+          params.mode,
+          serialized,
+          seq
+        );
+      } catch {
+        // Ignore transient SDP race if superseded
+      }
+    },
+    [createOrGetRtcPc, flushPendingRemoteCandidates, sendSignalDual]
+  );
+
+  const processIncomingAnswer = useCallback(
+    async (callId: string, sdp: RTCSessionDescriptionInit) => {
+      const cur = activeCallRef.current;
+      const pc = rtcPcRef.current;
+      if (!cur || cur.callId !== callId || !pc) return;
+      try {
+        if (pc.signalingState === 'have-local-offer') {
+          await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+          await flushPendingRemoteCandidates(pc);
+        }
+      } catch {
+        // Ignore duplicate answer state errors
+      }
+    },
+    [flushPendingRemoteCandidates]
+  );
+
+  const processIncomingIce = useCallback(
+    async (callId: string, candidate: RTCIceCandidateInit) => {
+      const cur = activeCallRef.current;
+      if (!cur || cur.callId !== callId) return;
+      const pc = rtcPcRef.current;
+      if (pc && pc.remoteDescription) {
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        } catch {
+          // Ignore stale candidate error
+        }
+      } else {
+        pendingRemoteCandidatesRef.current.push(candidate);
+      }
+    },
+    []
+  );
 
   const attachMediaConnection = useCallback(
     (mediaConn: MediaConnection, callId: string) => {
@@ -463,31 +833,6 @@ export function usePeerCall({
       }
       mediaConnRef.current = mediaConn;
 
-      const markConnected = () => {
-        if (reconnectGraceTimerRef.current !== null) {
-          window.clearTimeout(reconnectGraceTimerRef.current);
-          reconnectGraceTimerRef.current = null;
-        }
-        if (mediaCloseGraceTimerRef.current !== null) {
-          window.clearTimeout(mediaCloseGraceTimerRef.current);
-          mediaCloseGraceTimerRef.current = null;
-        }
-        if (outgoingTimeoutRef.current !== null) {
-          window.clearTimeout(outgoingTimeoutRef.current);
-          outgoingTimeoutRef.current = null;
-        }
-        callTonePlayer.stop();
-        setActiveCall((prev) => {
-          if (!prev || prev.callId !== callId) return prev;
-          return {
-            ...prev,
-            phase: 'connected',
-            connectedAt: prev.connectedAt ?? Date.now(),
-            statusText: undefined,
-          };
-        });
-      };
-
       mediaConn.on('stream', (stream) => {
         if (activeCallRef.current?.callId !== callId) return;
         remoteStreamRef.current = stream;
@@ -496,13 +841,13 @@ export function usePeerCall({
           if (activeCallRef.current?.callId !== callId) return;
           setRemoteStream(new MediaStream(stream.getTracks()));
         };
-        markConnected();
+        markCallConnected(callId);
       });
 
       mediaConn.on('close', () => {
         const cur = activeCallRef.current;
         if (!cur || cur.callId !== callId || endedCallIdsRef.current.has(callId)) return;
-        // Brief grace before closing on raw media close so transient ICE hiccups don't auto-cut
+        if (rtcPcRef.current) return;
         if (mediaCloseGraceTimerRef.current !== null) {
           window.clearTimeout(mediaCloseGraceTimerRef.current);
         }
@@ -520,114 +865,15 @@ export function usePeerCall({
 
       mediaConn.on('error', () => {
         const cur = activeCallRef.current;
-        if (!cur || cur.callId !== callId) return;
+        if (!cur || cur.callId !== callId || rtcPcRef.current) return;
         setActiveCall((prev) =>
           prev && prev.callId === callId
             ? { ...prev, phase: 'reconnecting', statusText: 'Stabilizing HD audio…' }
             : prev
         );
       });
-
-      const pc = (mediaConn as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
-      if (pc) {
-        const handleIceOrConnState = () => {
-          const cur = activeCallRef.current;
-          if (!cur || cur.callId !== callId) return;
-          const iceState = pc.iceConnectionState;
-          const connState = pc.connectionState;
-
-          if (
-            iceState === 'connected' ||
-            iceState === 'completed' ||
-            connState === 'connected'
-          ) {
-            markConnected();
-            return;
-          }
-
-          if (iceState === 'disconnected' || connState === 'disconnected') {
-            // Never auto-cut on temporary network blip; trigger ICE restart and allow recovery
-            setActiveCall((prev) =>
-              prev && prev.callId === callId
-                ? { ...prev, phase: 'reconnecting', statusText: 'Reconnecting…' }
-                : prev
-            );
-            try {
-              pc.restartIce?.();
-            } catch {
-              // Ignore unsupported restartIce
-            }
-            if (reconnectGraceTimerRef.current === null) {
-              reconnectGraceTimerRef.current = window.setTimeout(() => {
-                reconnectGraceTimerRef.current = null;
-                const latest = activeCallRef.current;
-                if (!latest || latest.callId !== callId) return;
-                if (
-                  pc.iceConnectionState === 'failed' ||
-                  pc.iceConnectionState === 'closed' ||
-                  pc.connectionState === 'failed'
-                ) {
-                  finalizeCallEnd(callId, 'ended', true);
-                }
-              }, 15_000);
-            }
-            return;
-          }
-
-          if (iceState === 'failed' || connState === 'failed') {
-            try {
-              pc.restartIce?.();
-            } catch {
-              // Ignore
-            }
-            if (reconnectGraceTimerRef.current === null) {
-              reconnectGraceTimerRef.current = window.setTimeout(() => {
-                reconnectGraceTimerRef.current = null;
-                const latest = activeCallRef.current;
-                if (!latest || latest.callId !== callId) return;
-                if (pc.iceConnectionState === 'failed' || pc.connectionState === 'failed') {
-                  finalizeCallEnd(callId, 'ended', true);
-                }
-              }, 6000);
-            }
-          }
-        };
-
-        pc.addEventListener('iceconnectionstatechange', handleIceOrConnState);
-        pc.addEventListener('connectionstatechange', handleIceOrConnState);
-      }
     },
-    [finalizeCallEnd]
-  );
-
-  const dialPeerMedia = useCallback(
-    (peerId: string, callId: string, mode: CallMode) => {
-      const peer = getPeer();
-      const stream = localStreamRef.current;
-      if (!peer || peer.destroyed || !stream) return;
-
-      const tryCall = () => {
-        if (activeCallRef.current?.callId !== callId) return;
-        const call = peer.call(peerId, stream, {
-          metadata: { callId, mode },
-          sdpTransform: optimizeOpusSdp,
-        });
-        if (call) {
-          attachMediaConnection(call, callId);
-        }
-      };
-
-      if (peer.open) {
-        tryCall();
-      } else {
-        const onOpen = () => {
-          peer.off('open', onOpen);
-          tryCall();
-        };
-        peer.on('open', onOpen);
-      }
-    },
-    [attachMediaConnection, getPeer]
+    [finalizeCallEnd, markCallConnected]
   );
 
   const startCall = useCallback(
@@ -778,7 +1024,14 @@ export function usePeerCall({
       cur.mode
     );
 
-    // If caller already sent a MediaConnection, answer it immediately
+    // If a remote WebRTC offer arrived while capturing mic/cam, process it immediately
+    const bufferedOffer = pendingRemoteOfferRef.current;
+    if (bufferedOffer && bufferedOffer.callId === callId) {
+      pendingRemoteOfferRef.current = null;
+      void processIncomingOffer(bufferedOffer);
+    }
+
+    // Legacy PeerJS MediaConnection compatibility
     const buffered = bufferedMediaCallRef.current;
     if (buffered) {
       bufferedMediaCallRef.current = null;
@@ -790,6 +1043,7 @@ export function usePeerCall({
     captureLocalMedia,
     connectToPeer,
     finalizeCallEnd,
+    processIncomingOffer,
     sendSignalDual,
   ]);
 
@@ -862,14 +1116,19 @@ export function usePeerCall({
       setLocalStream(new MediaStream(stream.getTracks()));
       setVideoOff(false);
       setActiveCall((prev) => (prev && prev.callId === cur.callId ? { ...prev, mode: 'video' } : prev));
-      const pc = (mediaConnRef.current as unknown as { peerConnection?: RTCPeerConnection } | null)
-        ?.peerConnection;
+      const pc =
+        rtcPcRef.current ??
+        (mediaConnRef.current as unknown as { peerConnection?: RTCPeerConnection } | null)
+          ?.peerConnection;
       if (pc) {
         const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
         if (videoSender) {
           await videoSender.replaceTrack(newTrack);
         } else {
           pc.addTrack(newTrack, stream);
+          if (rtcPcRef.current === pc) {
+            void sendWebRtcOffer(cur.peerId, cur.peerUsername, cur.callId, 'video');
+          }
         }
       }
       sendCallPacket(cur.peerId, {
@@ -881,7 +1140,7 @@ export function usePeerCall({
     } catch {
       showTempError('Could not turn on camera.');
     }
-  }, [sendCallPacket, showTempError]);
+  }, [sendCallPacket, sendWebRtcOffer, showTempError]);
 
   const switchCamera = useCallback(async () => {
     const cur = activeCallRef.current;
@@ -909,8 +1168,10 @@ export function usePeerCall({
       stream.addTrack(newTrack);
       newTrack.enabled = !videoOffRef.current;
 
-      const pc = (mediaConnRef.current as unknown as { peerConnection?: RTCPeerConnection } | null)
-        ?.peerConnection;
+      const pc =
+        rtcPcRef.current ??
+        (mediaConnRef.current as unknown as { peerConnection?: RTCPeerConnection } | null)
+          ?.peerConnection;
       if (pc) {
         const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
         if (sender) {
@@ -1029,7 +1290,12 @@ export function usePeerCall({
           }
           case 'call-accept': {
             const cur = activeCallRef.current;
-            if (!cur || cur.callId !== packet.callId || cur.phase === 'connected' || mediaConnRef.current) {
+            if (
+              !cur ||
+              cur.callId !== packet.callId ||
+              cur.phase === 'connected' ||
+              rtcPcRef.current
+            ) {
               return;
             }
             clearTimers();
@@ -1039,7 +1305,7 @@ export function usePeerCall({
                 ? { ...prev, phase: 'connecting', statusText: 'Connecting HD…' }
                 : prev
             );
-            dialPeerMedia(cur.peerId, cur.callId, cur.mode);
+            void sendWebRtcOffer(cur.peerId, cur.peerUsername, cur.callId, cur.mode);
             break;
           }
           case 'call-decline': {
@@ -1088,6 +1354,51 @@ export function usePeerCall({
             );
             break;
           }
+          case 'call-rtc-offer': {
+            const sigKey = `${packet.callId}:offer:${packet.seq}`;
+            if (processedSignalsRef.current.has(sigKey)) return;
+            processedSignalsRef.current.add(sigKey);
+            const cur = activeCallRef.current;
+            if (!cur || cur.callId !== packet.callId) return;
+            try {
+              const parsed = JSON.parse(packet.sdp) as RTCSessionDescriptionInit;
+              void processIncomingOffer({
+                callId: packet.callId,
+                peerId: cur.peerId,
+                peerUsername: cur.peerUsername,
+                mode: cur.mode,
+                sdp: parsed,
+                seq: packet.seq,
+              });
+            } catch {
+              // Ignore malformed SDP
+            }
+            break;
+          }
+          case 'call-rtc-answer': {
+            const sigKey = `${packet.callId}:answer:${packet.seq}`;
+            if (processedSignalsRef.current.has(sigKey)) return;
+            processedSignalsRef.current.add(sigKey);
+            try {
+              const parsed = JSON.parse(packet.sdp) as RTCSessionDescriptionInit;
+              void processIncomingAnswer(packet.callId, parsed);
+            } catch {
+              // Ignore malformed SDP
+            }
+            break;
+          }
+          case 'call-rtc-ice': {
+            const sigKey = `${packet.callId}:ice:${packet.seq}`;
+            if (processedSignalsRef.current.has(sigKey)) return;
+            processedSignalsRef.current.add(sigKey);
+            try {
+              const parsed = JSON.parse(packet.candidate) as RTCIceCandidateInit;
+              void processIncomingIce(packet.callId, parsed);
+            } catch {
+              // Ignore malformed ICE candidate
+            }
+            break;
+          }
         }
       },
       onIncomingMediaCall: (mediaCall) => {
@@ -1095,19 +1406,17 @@ export function usePeerCall({
         const cur = activeCallRef.current;
         const callId = meta.callId || cur?.callId || createCallId();
 
-        if (endedCallIdsRef.current.has(callId)) {
+        if (endedCallIdsRef.current.has(callId) || rtcPcRef.current) {
           mediaCall.close();
           return;
         }
 
-        // If we already accepted and captured local stream, answer immediately
         if (cur && (cur.callId === callId || cur.peerId === mediaCall.peer) && localStreamRef.current) {
           mediaCall.answer(localStreamRef.current, { sdpTransform: optimizeOpusSdp });
           attachMediaConnection(mediaCall, cur.callId);
           return;
         }
 
-        // Buffer mediaCall until user taps Answer (and ensure incoming screen shows if invite packet raced)
         bufferedMediaCallRef.current = mediaCall;
         if (!cur) {
           handleIncomingInvite({
@@ -1122,14 +1431,18 @@ export function usePeerCall({
     return () => setCallHandlers(null);
   }, [
     attachMediaConnection,
-    dialPeerMedia,
+    clearTimers,
     finalizeCallEnd,
     handleIncomingInvite,
+    processIncomingAnswer,
+    processIncomingIce,
+    processIncomingOffer,
+    sendWebRtcOffer,
     setCallHandlers,
     showTempError,
   ]);
 
-  // Subscribe to GunDB real-time call signaling so closed-app / cross-device rings & accepts never miss
+  // Subscribe to GunDB real-time call signaling so closed-app / cross-device rings & media signaling never miss
   useEffect(() => {
     const uname = currentUser?.username;
     if (!uname || isGuestLocked) return;
@@ -1155,7 +1468,7 @@ export function usePeerCall({
           break;
         case 'accept': {
           const cur = activeCallRef.current;
-          if (!cur || cur.callId !== sig.callId || cur.phase === 'connected' || mediaConnRef.current) {
+          if (!cur || cur.callId !== sig.callId || cur.phase === 'connected' || rtcPcRef.current) {
             return;
           }
           clearTimers();
@@ -1165,7 +1478,55 @@ export function usePeerCall({
               ? { ...prev, phase: 'connecting', statusText: 'Connecting HD…' }
               : prev
           );
-          dialPeerMedia(cur.peerId, cur.callId, cur.mode);
+          void sendWebRtcOffer(cur.peerId, cur.peerUsername, cur.callId, cur.mode);
+          break;
+        }
+        case 'rtc-offer': {
+          const seq = sig.seq ?? 0;
+          const sigKey = `${sig.callId}:offer:${seq}`;
+          if (processedSignalsRef.current.has(sigKey) || !sig.payload) return;
+          processedSignalsRef.current.add(sigKey);
+          const cur = activeCallRef.current;
+          if (!cur || cur.callId !== sig.callId) return;
+          try {
+            const parsed = JSON.parse(sig.payload) as RTCSessionDescriptionInit;
+            void processIncomingOffer({
+              callId: sig.callId,
+              peerId: cur.peerId,
+              peerUsername: cur.peerUsername,
+              mode: cur.mode,
+              sdp: parsed,
+              seq,
+            });
+          } catch {
+            // Ignore malformed SDP
+          }
+          break;
+        }
+        case 'rtc-answer': {
+          const seq = sig.seq ?? 0;
+          const sigKey = `${sig.callId}:answer:${seq}`;
+          if (processedSignalsRef.current.has(sigKey) || !sig.payload) return;
+          processedSignalsRef.current.add(sigKey);
+          try {
+            const parsed = JSON.parse(sig.payload) as RTCSessionDescriptionInit;
+            void processIncomingAnswer(sig.callId, parsed);
+          } catch {
+            // Ignore malformed SDP
+          }
+          break;
+        }
+        case 'rtc-ice': {
+          const seq = sig.seq ?? 0;
+          const sigKey = `${sig.callId}:ice:${seq}`;
+          if (processedSignalsRef.current.has(sigKey) || !sig.payload) return;
+          processedSignalsRef.current.add(sigKey);
+          try {
+            const parsed = JSON.parse(sig.payload) as RTCIceCandidateInit;
+            void processIncomingIce(sig.callId, parsed);
+          } catch {
+            // Ignore malformed ICE
+          }
           break;
         }
         case 'decline': {
@@ -1200,11 +1561,15 @@ export function usePeerCall({
       }
     });
   }, [
+    clearTimers,
     currentUser?.username,
-    dialPeerMedia,
     finalizeCallEnd,
     handleIncomingInvite,
     isGuestLocked,
+    processIncomingAnswer,
+    processIncomingIce,
+    processIncomingOffer,
+    sendWebRtcOffer,
     showTempError,
   ]);
 

@@ -87,6 +87,8 @@ import {
   syncAllowedPeersToIdb,
 } from '../utils/notifications';
 
+import { CALL_ICE_SERVERS } from '../utils/callAudio';
+
 interface UsePeerChatOptions {
   isInstalled: boolean;
   isGuestSession: boolean;
@@ -101,15 +103,6 @@ interface UsePeerChatOptions {
   onPeerMigrated?: (oldPeerId: string, newPeerId: string) => void;
 }
 
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun2.l.google.com:19302' },
-  { urls: 'stun:stun3.l.google.com:19302' },
-  { urls: 'stun:stun4.l.google.com:19302' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-];
-
 export type CallWirePacket = Extract<
   WirePacket,
   {
@@ -119,7 +112,10 @@ export type CallWirePacket = Extract<
       | 'call-accept'
       | 'call-decline'
       | 'call-hangup'
-      | 'call-media-state';
+      | 'call-media-state'
+      | 'call-rtc-offer'
+      | 'call-rtc-answer'
+      | 'call-rtc-ice';
   }
 >;
 
@@ -2008,7 +2004,10 @@ export function usePeerChat({
         case 'call-accept':
         case 'call-decline':
         case 'call-hangup':
-        case 'call-media-state': {
+        case 'call-media-state':
+        case 'call-rtc-offer':
+        case 'call-rtc-answer':
+        case 'call-rtc-ice': {
           callHandlersRef.current?.onCallPacket(peerId, packet);
           break;
         }
@@ -2547,7 +2546,7 @@ export function usePeerChat({
     setNodeStatus(navigator.onLine ? 'initializing' : 'offline');
 
     const peer = new Peer(ownPeerId, {
-      config: { iceServers: ICE_SERVERS },
+      config: { iceServers: CALL_ICE_SERVERS },
       pingInterval: 5000,
     });
     peerRef.current = peer;
@@ -3864,8 +3863,14 @@ export function usePeerChat({
           conn.send(packet);
           return true;
         } catch {
-          return false;
+          // Fall through to queue if connection just dropped
         }
+      }
+      if (packet.type === 'call-accept' || packet.type.startsWith('call-rtc-')) {
+        const list = pendingQueueRef.current.get(peerId) ?? [];
+        list.push(packet);
+        pendingQueueRef.current.set(peerId, list);
+        connectToPeerRef.current?.(peerId);
       }
       return false;
     },

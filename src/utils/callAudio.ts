@@ -55,6 +55,27 @@ export function formatCallTimestamp(ts: number): string {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
+export const CALL_ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:openrelay.metered.ca:80' },
+  {
+    urls: 'turn:openrelay.metered.ca:80',
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+  {
+    urls: 'turn:openrelay.metered.ca:443',
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+  {
+    urls: 'turns:openrelay.metered.ca:443',
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+];
+
 export function optimizeOpusSdp(sdp: string): string {
   if (!sdp) return sdp;
   const lines = sdp.split(/\r\n/);
@@ -78,7 +99,9 @@ export function optimizeOpusSdp(sdp: string): string {
     if (!/useinbandfec=/.test(params)) additions.push('useinbandfec=1');
     if (!/usedtx=/.test(params)) additions.push('usedtx=0');
     if (!/maxaveragebitrate=/.test(params)) additions.push('maxaveragebitrate=64000');
-    return additions.length > 0 ? `${line};${additions.join(';')}` : line;
+    return additions.length > 0
+      ? `${line.replace(/;+$/, '')};${additions.join(';')}`
+      : line;
   });
 
   if (!foundFmtp) {
