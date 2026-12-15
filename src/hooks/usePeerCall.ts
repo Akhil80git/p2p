@@ -97,6 +97,7 @@ export function usePeerCall({
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const outgoingTimeoutRef = useRef<number | null>(null);
   const outgoingRetryTimerRef = useRef<number | null>(null);
+  const outgoingRingPushTimerRef = useRef<number | null>(null);
   const reconnectGraceTimerRef = useRef<number | null>(null);
   const mediaCloseGraceTimerRef = useRef<number | null>(null);
   const endedCallIdsRef = useRef<Set<string>>(new Set());
@@ -206,6 +207,10 @@ export function usePeerCall({
     if (outgoingRetryTimerRef.current !== null) {
       window.clearTimeout(outgoingRetryTimerRef.current);
       outgoingRetryTimerRef.current = null;
+    }
+    if (outgoingRingPushTimerRef.current !== null) {
+      window.clearInterval(outgoingRingPushTimerRef.current);
+      outgoingRingPushTimerRef.current = null;
     }
     if (reconnectGraceTimerRef.current !== null) {
       window.clearTimeout(reconnectGraceTimerRef.current);
@@ -339,6 +344,21 @@ export function usePeerCall({
             'hangup',
             session.mode
           );
+          if (!session.connectedAt && session.direction === 'outgoing') {
+            const senderUser = currentUserRef.current?.username;
+            if (session.peerUsername && senderUser) {
+              void sendRemoteWebPush({
+                toUsername: session.peerUsername,
+                fromUsername: senderUser,
+                title: displayNameRef.current.trim() || 'P2PChat User',
+                body: session.mode === 'video' ? 'Missed video call' : 'Missed audio call',
+                peerId: ownPeerIdRef.current,
+                kind: 'call-end',
+                callId,
+                callMode: session.mode,
+              });
+            }
+          }
         }
       }
 
@@ -648,7 +668,7 @@ export function usePeerCall({
       callTonePlayer.start('outgoing');
       connectToPeer(peerId, peerName, peerUsername);
 
-      const senderName = displayNameRef.current.trim() || 'BlinkQR User';
+      const senderName = displayNameRef.current.trim() || 'P2PChat User';
       const senderUser = currentUserRef.current?.username;
 
       const sendInviteBundle = () => {
@@ -670,18 +690,35 @@ export function usePeerCall({
 
       sendInviteBundle();
 
-      // Also dispatch high-urgency Web Push immediately so closed-app recipients get a ringing alert
+      // Dispatch high-urgency Web Push immediately and re-ring every 5s while ringing
+      // so closed-app recipients keep getting ring/vibrate alerts until answered or cut.
       if (peerUsername && senderUser) {
-        void sendRemoteWebPush({
-          toUsername: peerUsername,
-          fromUsername: senderUser,
-          title: senderName,
-          body: mode === 'video' ? 'Incoming HD video call' : 'Incoming HD audio call',
-          peerId: ownPeerIdRef.current,
-          kind: 'call',
-          callId,
-          callMode: mode,
-        });
+        const sendCallRingPush = () => {
+          void sendRemoteWebPush({
+            toUsername: peerUsername,
+            fromUsername: senderUser,
+            title: senderName,
+            body: mode === 'video' ? 'Incoming HD video call' : 'Incoming HD audio call',
+            peerId: ownPeerIdRef.current,
+            kind: 'call',
+            callId,
+            callMode: mode,
+          });
+        };
+        sendCallRingPush();
+        let ringCount = 0;
+        outgoingRingPushTimerRef.current = window.setInterval(() => {
+          const cur = activeCallRef.current;
+          if (!cur || cur.callId !== callId || cur.phase !== 'outgoing' || ringCount >= 7) {
+            if (outgoingRingPushTimerRef.current !== null) {
+              window.clearInterval(outgoingRingPushTimerRef.current);
+              outgoingRingPushTimerRef.current = null;
+            }
+            return;
+          }
+          ringCount += 1;
+          sendCallRingPush();
+        }, 5000);
       }
 
       // Retry live PeerJS invite once shortly after connection opens if still waiting
@@ -1010,6 +1047,7 @@ export function usePeerCall({
           case 'call-accept': {
             const cur = activeCallRef.current;
             if (!cur || cur.callId !== packet.callId) return;
+            clearTimers();
             callTonePlayer.stop();
             setActiveCall((prev) =>
               prev && prev.callId === packet.callId
@@ -1119,6 +1157,7 @@ export function usePeerCall({
         case 'accept': {
           const cur = activeCallRef.current;
           if (!cur || cur.callId !== sig.callId || cur.phase === 'connected') return;
+          clearTimers();
           callTonePlayer.stop();
           setActiveCall((prev) =>
             prev && prev.callId === sig.callId

@@ -23,6 +23,7 @@ interface SwRegistration {
       actions?: Array<{ action: string; title: string }>;
     }
   ) => Promise<void>;
+  getNotifications?: (filter?: { tag?: string }) => Promise<Array<{ close: () => void }>>;
 }
 
 interface SwExtendableEvent extends Event {
@@ -359,21 +360,62 @@ swSelf.addEventListener('push', (event) => {
         }
       }
 
-      const title = typeof data.title === 'string' && data.title ? data.title : 'BlinkQR';
-      const kind = data.kind === 'call' ? 'call' : data.kind === 'image' ? 'image' : 'text';
+      const title = typeof data.title === 'string' && data.title ? data.title : 'P2PChat';
+      const kind =
+        data.kind === 'call-end'
+          ? 'call-end'
+          : data.kind === 'call'
+            ? 'call'
+            : data.kind === 'image'
+              ? 'image'
+              : 'text';
       const callId = typeof data.callId === 'string' && data.callId ? data.callId : null;
       const callMode = data.callMode === 'video' ? 'video' : 'audio';
       const body =
         typeof data.body === 'string' && data.body
           ? data.body
-          : kind === 'call'
+          : kind === 'call-end'
             ? callMode === 'video'
-              ? 'Incoming HD video call'
-              : 'Incoming HD audio call'
-            : 'New message received';
+              ? 'Missed video call'
+              : 'Missed audio call'
+            : kind === 'call'
+              ? callMode === 'video'
+                ? 'Incoming HD video call'
+                : 'Incoming HD audio call'
+              : 'New message received';
       const peerId = typeof data.peerId === 'string' && data.peerId ? data.peerId : null;
       const fromUsername =
         typeof data.fromUsername === 'string' && data.fromUsername ? data.fromUsername : null;
+
+      if (kind === 'call-end') {
+        const callTag = callId ? `blinkqr-call-${callId}` : peerId ? `blinkqr-call-${peerId}` : 'blinkqr-call';
+        if (typeof swSelf.registration.getNotifications === 'function') {
+          try {
+            const activeNotifs = await swSelf.registration.getNotifications({ tag: callTag });
+            for (const n of activeNotifs) n.close();
+          } catch {
+            // Ignore getNotifications failure
+          }
+        }
+        const clients = await swSelf.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of clients) {
+          if (client.focused && client.visibilityState === 'visible') {
+            return;
+          }
+        }
+        await swSelf.registration.showNotification(title, {
+          body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          tag: callId ? `blinkqr-missed-${callId}` : 'blinkqr-missed-call',
+          renotify: false,
+          data: {
+            url: peerId ? `/?openChat=${encodeURIComponent(peerId)}` : '/',
+            peerId,
+          },
+        });
+        return;
+      }
 
       // If user is actively looking at the app right now, hand off in-app instead of showing a tray banner.
       const clients = await swSelf.clients.matchAll({ type: 'window', includeUncontrolled: true });
@@ -399,7 +441,7 @@ swSelf.addEventListener('push', (event) => {
           tag: callId ? `blinkqr-call-${callId}` : peerId ? `blinkqr-call-${peerId}` : 'blinkqr-call',
           renotify: true,
           requireInteraction: true,
-          vibrate: [400, 200, 400, 200, 400, 200, 400],
+          vibrate: [500, 200, 500, 200, 500, 200, 500, 200, 500],
           actions: [
             { action: 'answer', title: 'Answer' },
             { action: 'decline', title: 'Decline' },

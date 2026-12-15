@@ -6,13 +6,13 @@ import {
   Mic,
   Phone,
   Puzzle,
-  QrCode,
   ScanLine,
   Settings,
   User,
 } from 'lucide-react';
 import type { AppTab, UserProfile } from '../types';
 import { getAvatarGradient, getInitials } from '../utils/chatStorage';
+import { BrandLogo } from './BrandLogo';
 
 interface DesktopSidebarProps {
   activeTab: AppTab;
@@ -127,12 +127,10 @@ export function DesktopSidebar({
         style={{ borderColor: 'var(--app-border)' }}
         className="flex h-[64px] shrink-0 items-center gap-2.5 border-b px-4"
       >
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 via-fuchsia-500 to-rose-500 text-white shadow-sm">
-          <QrCode className="h-4.5 w-4.5" aria-hidden="true" />
-        </div>
+        <BrandLogo className="h-9 w-9 shrink-0 rounded-xl shadow-sm" />
         <div className="min-w-0">
           <p className="font-display truncate text-sm font-semibold leading-tight text-[var(--app-text)]">
-            BlinkQR
+            P2PChat
           </p>
           <p className="flex items-center gap-1.5 text-[11px] text-[var(--app-text-muted)]">
             <span

@@ -97,6 +97,7 @@ export function optimizeOpusSdp(sdp: string): string {
 class CallTonePlayer {
   private ctx: AudioContext | null = null;
   private timer: number | null = null;
+  private subTimers: number[] = [];
   private activeKind: 'incoming' | 'outgoing' | null = null;
 
   private ensureContext(): AudioContext | null {
@@ -114,21 +115,34 @@ class CallTonePlayer {
     return this.ctx;
   }
 
-  private playTone(freqs: number[], durationMs: number, gainLevel: number) {
+  unlock() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+  }
+
+  private playTone(
+    freqs: number[],
+    durationMs: number,
+    gainLevel: number,
+    waveType: OscillatorType = 'triangle'
+  ) {
     const ctx = this.ensureContext();
     if (!ctx) return;
     try {
       const now = ctx.currentTime;
       const master = ctx.createGain();
       master.gain.setValueAtTime(0.0001, now);
-      master.gain.exponentialRampToValueAtTime(gainLevel, now + 0.03);
-      master.gain.setValueAtTime(gainLevel, now + Math.max(0.04, durationMs / 1000 - 0.05));
+      master.gain.exponentialRampToValueAtTime(gainLevel, now + 0.025);
+      master.gain.setValueAtTime(gainLevel, now + Math.max(0.04, durationMs / 1000 - 0.045));
       master.gain.exponentialRampToValueAtTime(0.0001, now + durationMs / 1000);
       master.connect(ctx.destination);
 
       for (const f of freqs) {
         const osc = ctx.createOscillator();
-        osc.type = 'sine';
+        osc.type = waveType;
         osc.frequency.setValueAtTime(f, now);
         osc.connect(master);
         osc.start(now);
@@ -139,6 +153,13 @@ class CallTonePlayer {
     }
   }
 
+  private clearSubTimers() {
+    for (const id of this.subTimers) {
+      window.clearTimeout(id);
+    }
+    this.subTimers = [];
+  }
+
   start(kind: 'incoming' | 'outgoing') {
     if (this.activeKind === kind) return;
     this.stop();
@@ -146,20 +167,37 @@ class CallTonePlayer {
 
     const trigger = () => {
       if (this.activeKind !== kind) return;
+      this.clearSubTimers();
       if (kind === 'outgoing') {
-        // Gentle North-American/universal dual-tone ringback burst
-        this.playTone([440, 480], 1100, 0.045);
+        // Gentle universal dual-tone ringback burst
+        this.playTone([440, 480], 1100, 0.045, 'sine');
       } else {
-        // Pleasant melodic double chime for incoming calls
-        this.playTone([523.25, 659.25], 260, 0.085);
-        window.setTimeout(() => {
-          if (this.activeKind === 'incoming') {
-            this.playTone([659.25, 783.99], 340, 0.09);
-          }
-        }, 310);
+        // Crisp melodic phone ringtone cadence that loops until answered or cut
+        this.playTone([659.25, 830.61], 220, 0.14, 'triangle');
+        this.subTimers.push(
+          window.setTimeout(() => {
+            if (this.activeKind === 'incoming') {
+              this.playTone([783.99, 987.77], 220, 0.15, 'triangle');
+            }
+          }, 240)
+        );
+        this.subTimers.push(
+          window.setTimeout(() => {
+            if (this.activeKind === 'incoming') {
+              this.playTone([987.77, 1318.51], 360, 0.16, 'triangle');
+            }
+          }, 480)
+        );
+        this.subTimers.push(
+          window.setTimeout(() => {
+            if (this.activeKind === 'incoming') {
+              this.playTone([783.99, 1046.5], 280, 0.13, 'triangle');
+            }
+          }, 900)
+        );
         if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
           try {
-            navigator.vibrate([260, 120, 260]);
+            navigator.vibrate([400, 150, 400, 150, 400]);
           } catch {
             // Ignore vibration failure
           }
@@ -168,11 +206,12 @@ class CallTonePlayer {
     };
 
     trigger();
-    this.timer = window.setInterval(trigger, kind === 'outgoing' ? 3200 : 2200);
+    this.timer = window.setInterval(trigger, kind === 'outgoing' ? 3200 : 2100);
   }
 
   stop() {
     this.activeKind = null;
+    this.clearSubTimers();
     if (this.timer !== null) {
       window.clearInterval(this.timer);
       this.timer = null;

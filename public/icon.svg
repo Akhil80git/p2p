@@ -1,18 +1,42 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <linearGradient id="g" x1="64" y1="64" x2="448" y2="448" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#8B5CF6" />
-      <stop offset="52%" stop-color="#EC4899" />
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#131122" />
+      <stop offset="100%" stop-color="#09090E" />
+    </linearGradient>
+    <linearGradient id="leftBubble" x1="72" y1="120" x2="296" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A78BFA" />
+      <stop offset="100%" stop-color="#EC4899" />
+    </linearGradient>
+    <linearGradient id="rightBubble" x1="216" y1="120" x2="440" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EC4899" />
       <stop offset="100%" stop-color="#F59E0B" />
     </linearGradient>
+    <linearGradient id="pulse" x1="128" y1="256" x2="384" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C4B5FD" />
+      <stop offset="50%" stop-color="#F9A8D4" />
+      <stop offset="100%" stop-color="#FCD34D" />
+    </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="116" fill="#09090D" />
-  <rect x="14" y="14" width="484" height="484" rx="102" stroke="url(#g)" stroke-width="20" />
-  <rect x="116" y="116" width="112" height="112" rx="24" stroke="#A78BFA" stroke-width="28" />
-  <rect x="156" y="156" width="32" height="32" rx="8" fill="#A78BFA" />
-  <rect x="284" y="116" width="112" height="112" rx="24" stroke="#F472B6" stroke-width="28" />
-  <rect x="324" y="156" width="32" height="32" rx="8" fill="#F472B6" />
-  <rect x="116" y="284" width="112" height="112" rx="24" stroke="#34D399" stroke-width="28" />
-  <rect x="156" y="324" width="32" height="32" rx="8" fill="#34D399" />
-  <path d="M294 284h80c19.882 0 36 16.118 36 36v40c0 19.882-16.118 36-36 36h-48l-32 22v-98c0-19.882 16.118-36 36-36z" fill="#FBBF24" />
+  <rect width="512" height="512" rx="120" fill="url(#bg)" />
+  <rect x="14" y="14" width="484" height="484" rx="108" stroke="url(#rightBubble)" stroke-opacity="0.35" stroke-width="8" />
+  <path
+    d="M188 144c54 0 98 44 98 98s-44 98-98 98c-16 0-31-4-44-11l-46 18 13-44c-13-16-21-38-21-61 0-54 44-98 98-98z"
+    stroke="url(#leftBubble)"
+    stroke-width="26"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M324 144c-54 0-98 44-98 98s44 98 98 98c16 0 31-4 44-11l46 18-13-44c13-16 21-38 21-61 0-54-44-98-98-98z"
+    stroke="url(#rightBubble)"
+    stroke-width="26"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M132 242h34l18-34 26 68 24-68 22 68 22-68 26 68 18-34h58"
+    stroke="url(#pulse)"
+    stroke-width="18"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
 </svg>

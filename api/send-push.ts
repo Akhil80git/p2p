@@ -77,7 +77,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
 
   const publicKey = (process.env.VAPID_PUBLIC_KEY || '').trim();
   const privateKey = (process.env.VAPID_PRIVATE_KEY || '').trim();
-  const subject = (process.env.VAPID_SUBJECT || '').trim() || 'mailto:notifications@blinkqr.app';
+  const subject = (process.env.VAPID_SUBJECT || '').trim() || 'mailto:notifications@p2pchat.app';
 
   if (!publicKey || !privateKey) {
     sendJson(res, 200, { ok: false, unconfigured: true });
@@ -122,26 +122,32 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   const title =
     typeof rawPayload.title === 'string' && rawPayload.title.trim()
       ? rawPayload.title.trim().slice(0, 64)
-      : 'BlinkQR';
+      : 'P2PChat';
   const kind =
-    rawPayload.kind === 'call'
-      ? 'call'
-      : rawPayload.kind === 'image'
-        ? 'image'
-        : 'text';
+    rawPayload.kind === 'call-end'
+      ? 'call-end'
+      : rawPayload.kind === 'call'
+        ? 'call'
+        : rawPayload.kind === 'image'
+          ? 'image'
+          : 'text';
   const callMode = rawPayload.callMode === 'video' ? 'video' : 'audio';
   const rawCallId = typeof rawPayload.callId === 'string' ? rawPayload.callId.trim() : '';
   const callId = /^[a-zA-Z0-9_-]{4,64}$/.test(rawCallId) ? rawCallId : undefined;
   const textBody =
-    kind === 'call'
+    kind === 'call-end'
       ? callMode === 'video'
-        ? 'Incoming HD video call'
-        : 'Incoming HD audio call'
-      : kind === 'image'
-        ? 'Sent you a photo'
-        : typeof rawPayload.body === 'string' && rawPayload.body.trim()
-          ? rawPayload.body.trim().slice(0, 200)
-          : 'New message received';
+        ? 'Missed video call'
+        : 'Missed audio call'
+      : kind === 'call'
+        ? callMode === 'video'
+          ? 'Incoming HD video call'
+          : 'Incoming HD audio call'
+        : kind === 'image'
+          ? 'Sent you a photo'
+          : typeof rawPayload.body === 'string' && rawPayload.body.trim()
+            ? rawPayload.body.trim().slice(0, 200)
+            : 'New message received';
   const rawPeerId = typeof rawPayload.peerId === 'string' ? rawPayload.peerId.trim() : '';
   const peerId = /^[a-zA-Z0-9_-]{4,48}$/.test(rawPeerId) ? rawPeerId : undefined;
   const rawFromUser =
@@ -158,9 +164,9 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         peerId,
         fromUsername,
         kind,
-        ...(kind === 'call' ? { callId, callMode } : {}),
+        ...(kind === 'call' || kind === 'call-end' ? { callId, callMode } : {}),
       }),
-      { TTL: kind === 'call' ? 60 : 86_400, urgency: 'high' }
+      { TTL: kind === 'call' || kind === 'call-end' ? 60 : 86_400, urgency: 'high' }
     );
     sendJson(res, 200, { ok: true });
   } catch (err) {

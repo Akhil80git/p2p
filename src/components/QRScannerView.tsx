@@ -30,7 +30,7 @@ export function QRScannerView({ ownPeerId, onDetected }: QRScannerViewProps) {
     (raw: string): boolean => {
       const parsed = parsePeerInput(raw);
       if (!parsed) {
-        setFeedback('That QR code is not a BlinkQR chat link.');
+        setFeedback('That QR code is not a P2PChat link.');
         return false;
       }
       if (parsed.peerId === ownPeerId) {
@@ -254,7 +254,7 @@ export function QRScannerView({ ownPeerId, onDetected }: QRScannerViewProps) {
                   {cameraState === 'unavailable' && 'Camera not available'}
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-                  {cameraState === 'starting' && 'Point your lens at a BlinkQR code.'}
+                  {cameraState === 'starting' && 'Point your lens at a P2PChat code.'}
                   {cameraState === 'denied' &&
                     'Allow camera permission in your browser, or choose a QR photo below.'}
                   {cameraState === 'unavailable' &&
@@ -290,7 +290,7 @@ export function QRScannerView({ ownPeerId, onDetected }: QRScannerViewProps) {
           </span>
         </h1>
         <p className="text-center text-[15px] leading-relaxed text-[var(--app-text-muted)] lg:mt-4 lg:text-left">
-          Point your camera at another person’s BlinkQR screen to jump straight into a private
+          Point your camera at another person’s P2PChat screen to jump straight into a private
           1-on-1 chat.
         </p>
 

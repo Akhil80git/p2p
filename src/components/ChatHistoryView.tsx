@@ -679,7 +679,7 @@ export function ChatHistoryView({
         >
           <div className="min-w-0">
             <p className="truncate text-xs font-medium text-[var(--app-text)]">
-              Install BlinkQR to keep chat history
+              Install P2PChat to keep chat history
             </p>
             <p className="truncate text-[11px] text-[var(--app-text-muted)]">
               Save conversations on this device

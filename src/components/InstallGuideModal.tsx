@@ -25,7 +25,7 @@ export function InstallGuideModal({ isIOS, onClose }: InstallGuideModalProps) {
       >
         <div className="flex items-start justify-between gap-3">
           <h2 id="install-guide-title" className="font-display text-lg font-semibold">
-            Install BlinkQR
+            Install P2PChat
           </h2>
           <button
             type="button"
@@ -38,7 +38,7 @@ export function InstallGuideModal({ isIOS, onClose }: InstallGuideModalProps) {
         </div>
 
         <p className="mt-2 text-sm leading-relaxed text-[var(--app-text-muted)]">
-          Install BlinkQR to scan codes right from the app and save your chat history locally on
+          Install P2PChat to scan codes right from the app and save your chat history locally on
           this device.
         </p>
 
@@ -46,13 +46,13 @@ export function InstallGuideModal({ isIOS, onClose }: InstallGuideModalProps) {
           <ol className="mt-4 space-y-2.5 text-sm">
             <li>1. Tap the Share button in Safari’s bottom toolbar.</li>
             <li>2. Scroll down and choose Add to Home Screen.</li>
-            <li>3. Tap Add, then open BlinkQR from your home screen.</li>
+            <li>3. Tap Add, then open P2PChat from your home screen.</li>
           </ol>
         ) : (
           <ol className="mt-4 space-y-2.5 text-sm">
             <li>1. Open this page in Chrome, Edge, or a supported browser menu.</li>
             <li>2. Choose Install app or Add to Home screen.</li>
-            <li>3. Launch BlinkQR from your home screen to save chat history.</li>
+            <li>3. Launch P2PChat from your home screen to save chat history.</li>
           </ol>
         )}
 

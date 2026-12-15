@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BrandLogo } from './components/BrandLogo';
 import { CallOverlay } from './components/CallOverlay';
 import { CallsView } from './components/CallsView';
 import { ChatDetailsPanel } from './components/ChatDetailsPanel';
@@ -730,7 +731,7 @@ export default function App() {
             }}
             className="mt-6 min-h-[44px] rounded-xl bg-gradient-to-r from-violet-500 via-fuchsia-500 to-rose-500 px-5 text-sm font-medium text-white transition-opacity hover:opacity-95 whitespace-nowrap"
           >
-            Open BlinkQR
+            Open P2PChat
           </button>
         </main>
       ) : isDesktop && !guestLocked ? (
@@ -943,7 +944,7 @@ export default function App() {
                   <MessageSquare className="h-7 w-7" aria-hidden="true" />
                 </div>
                 <h2 className="font-display mt-5 text-2xl font-semibold tracking-tight">
-                  Welcome to BlinkQR
+                  Welcome to P2PChat
                 </h2>
                 <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--app-text-muted)]">
                   Pick a conversation from the chat list, browse contacts to start a direct chat, or share your QR code.
@@ -1038,9 +1039,12 @@ export default function App() {
                     e.preventDefault();
                     setActiveTab('chats');
                   }}
-                  className="font-display bg-gradient-to-r from-violet-500 via-fuchsia-500 to-amber-400 bg-clip-text text-base font-bold tracking-tight text-transparent whitespace-nowrap shrink-0 sm:text-lg"
+                  className="flex items-center gap-2 whitespace-nowrap shrink-0"
                 >
-                  BlinkQR
+                  <BrandLogo className="h-7 w-7 shrink-0 rounded-lg shadow-xs sm:h-8 sm:w-8" />
+                  <span className="font-display bg-gradient-to-r from-violet-500 via-fuchsia-500 to-amber-400 bg-clip-text text-base font-bold tracking-tight text-transparent sm:text-lg">
+                    P2PChat
+                  </span>
                 </a>
 
                 <nav aria-label="Primary tools" className="flex items-center gap-0.5 sm:gap-3">

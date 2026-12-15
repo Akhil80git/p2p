@@ -2417,7 +2417,7 @@ export function usePeerChat({
         setConnState(peerId, 'error');
         setErrorHints((prev) => ({
           ...prev,
-          [peerId]: 'Could not reach this device. Make sure BlinkQR is open on their screen.',
+          [peerId]: 'Could not reach this device. Make sure P2PChat is open on their screen.',
         }));
       });
 

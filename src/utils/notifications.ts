@@ -400,7 +400,7 @@ export async function sendRemoteWebPush(params: {
   title: string;
   body: string;
   peerId: string;
-  kind: 'text' | 'image' | 'call';
+  kind: 'text' | 'image' | 'call' | 'call-end';
   callId?: string;
   callMode?: 'audio' | 'video';
 }): Promise<void> {
@@ -425,17 +425,21 @@ export async function sendRemoteWebPush(params: {
         payload: {
           title: params.title,
           body:
-            params.kind === 'call'
+            params.kind === 'call-end'
               ? params.callMode === 'video'
-                ? 'Incoming HD video call'
-                : 'Incoming HD audio call'
-              : params.kind === 'image'
-                ? 'Sent you a photo'
-                : params.body,
+                ? 'Missed video call'
+                : 'Missed audio call'
+              : params.kind === 'call'
+                ? params.callMode === 'video'
+                  ? 'Incoming HD video call'
+                  : 'Incoming HD audio call'
+                : params.kind === 'image'
+                  ? 'Sent you a photo'
+                  : params.body,
           peerId: params.peerId,
           fromUsername: cleanFrom,
           kind: params.kind,
-          ...(params.kind === 'call'
+          ...(params.kind === 'call' || params.kind === 'call-end'
             ? { callId: params.callId, callMode: params.callMode || 'audio' }
             : {}),
         },
@@ -542,7 +546,7 @@ export async function toggleSystemNotifications(
   void registerBackgroundSync();
   const pushRes = await ensureWebPushSubscription(username);
 
-  await dispatchSystemNotification('BlinkQR Notifications On', {
+  await dispatchSystemNotification('P2PChat Notifications On', {
     body: pushRes.subscribed
       ? 'Background Web Push active — alerts arrive even when app is closed.'
       : 'New chats & photos will appear here in your notification tray.',
@@ -613,7 +617,7 @@ export async function showIncomingCallSystemNotification(params: {
     tag: `blinkqr-call-${params.callId}`,
     renotify: true,
     requireInteraction: true,
-    vibrate: [400, 200, 400, 200, 400],
+    vibrate: [500, 200, 500, 200, 500, 200, 500],
     actions: [
       { action: 'answer', title: 'Answer' },
       { action: 'decline', title: 'Decline' },

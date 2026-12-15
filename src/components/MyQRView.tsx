@@ -79,7 +79,7 @@ export function MyQRView({
     }
     try {
       await navigator.share({
-        title: displayName ? `Chat with ${displayName} on BlinkQR` : 'Chat on BlinkQR',
+        title: displayName ? `Chat with ${displayName} on P2PChat` : 'Chat on P2PChat',
         text: 'Open this link to start a direct peer-to-peer chat.',
         url: shareUrl,
       });
@@ -106,14 +106,14 @@ export function MyQRView({
     ctx.fillStyle = '#111113';
     ctx.font = '600 18px "Bricolage Grotesque", system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(displayName.trim() || 'BlinkQR', out.width / 2, src.height + pad + 28);
+    ctx.fillText(displayName.trim() || 'P2PChat', out.width / 2, src.height + pad + 28);
 
     ctx.fillStyle = '#52525B';
     ctx.font = '400 13px "JetBrains Mono", monospace';
     ctx.fillText(shortCode, out.width / 2, src.height + pad + 52);
 
     const link = document.createElement('a');
-    link.download = `blinkqr-${shortCode.toLowerCase()}.png`;
+    link.download = `p2pchat-${shortCode.toLowerCase()}.png`;
     link.href = out.toDataURL('image/png');
     link.click();
   };
@@ -237,7 +237,7 @@ export function MyQRView({
           </span>
         </h1>
         <p className="text-center text-xs leading-snug text-[var(--app-text-muted)] lg:mt-4 lg:text-left lg:text-[15px] lg:leading-relaxed">
-          Scan with Google Lens, phone camera, or BlinkQR to open a direct private chat.
+          Scan with Google Lens, phone camera, or P2PChat to open a direct private chat.
         </p>
 
         {/* Primary Action */}
