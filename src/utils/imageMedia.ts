@@ -29,12 +29,20 @@ export interface StoredMediaRecord {
 
 // Runtime in-memory cache so active chats display and save images immediately without touching disk in browser/guest mode.
 const runtimeBlobs = new Map<string, { blob: Blob; url: string; fileName: string }>();
+// Keep superseded blob URLs alive until the message itself is deleted/cleared so active <img> elements never break.
+const retiredMediaUrls = new Map<string, string[]>();
 
 export function registerRuntimeMedia(id: string, blob: Blob, fileName: string): string {
   const existing = runtimeBlobs.get(id);
   if (existing) {
     if (existing.blob === blob) return existing.url;
-    URL.revokeObjectURL(existing.url);
+    // If a full-resolution blob (e.g. direct P2P) is already registered, keep it instead of downgrading to a smaller relay copy.
+    if (existing.blob.size > 0 && blob.size > 0 && existing.blob.size >= blob.size) {
+      return existing.url;
+    }
+    const retired = retiredMediaUrls.get(id) ?? [];
+    retired.push(existing.url);
+    retiredMediaUrls.set(id, retired);
   }
   const url = URL.createObjectURL(blob);
   runtimeBlobs.set(id, { blob, url, fileName });
@@ -51,6 +59,13 @@ export function revokeRuntimeMedia(id: string): void {
     URL.revokeObjectURL(entry.url);
     runtimeBlobs.delete(id);
   }
+  const retired = retiredMediaUrls.get(id);
+  if (retired) {
+    for (const url of retired) {
+      URL.revokeObjectURL(url);
+    }
+    retiredMediaUrls.delete(id);
+  }
 }
 
 export function clearAllRuntimeMedia(): void {
@@ -58,6 +73,12 @@ export function clearAllRuntimeMedia(): void {
     URL.revokeObjectURL(entry.url);
   });
   runtimeBlobs.clear();
+  retiredMediaUrls.forEach((urls) => {
+    for (const url of urls) {
+      URL.revokeObjectURL(url);
+    }
+  });
+  retiredMediaUrls.clear();
 }
 
 export function loadAutoSavePreference(): boolean {

@@ -970,7 +970,8 @@ export function usePeerChat({
               (existingMsg.transferring ||
                 existingMsg.transferFailed ||
                 !existingMsg.imageUrl ||
-                existingMsg.imageUrl === existingMsg.imageThumb)
+                existingMsg.imageUrl === existingMsg.imageThumb ||
+                existingMsg.imageUrl !== runtimeUrl)
             ) {
               return {
                 ...prev,

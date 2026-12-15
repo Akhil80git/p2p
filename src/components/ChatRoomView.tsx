@@ -53,6 +53,7 @@ import {
   isSelfChat,
 } from '../utils/chatStorage';
 import { getLanguageByCode, isRtlLanguage } from '../utils/languages';
+import { getRuntimeMedia } from '../utils/imageMedia';
 import { formatCountdownRemaining, formatDurationLabel } from '../utils/mediaPrivacy';
 import {
   buildTranscriptFromResults,
@@ -159,6 +160,8 @@ export function ChatRoomView({
   const [viewportBox, setViewportBox] = useState<{ height: number; top: number } | null>(null);
   const [nowTs, setNowTs] = useState(() => Date.now());
   const [privacyShielded, setPrivacyShielded] = useState(false);
+  const [lightboxFallbackSrc, setLightboxFallbackSrc] = useState<string | null>(null);
+  const [lightboxLoadFailed, setLightboxLoadFailed] = useState(false);
 
   // Hold-to-speak live voice box state (placed above input box, never opens keyboard)
   const [voicePhase, setVoicePhase] = useState<'idle' | 'listening' | 'cancelling' | 'finishing'>('idle');
@@ -236,6 +239,8 @@ export function ChatRoomView({
     (messageId: string) => {
       onViewImage(messageId);
       setPrivacyShielded(false);
+      setLightboxFallbackSrc(null);
+      setLightboxLoadFailed(false);
       setLightboxId(messageId);
     },
     [onViewImage]
@@ -1393,7 +1398,7 @@ export function ChatRoomView({
                   const isSelected = selectedMsgId === msg.id;
 
                   if (msg.kind === 'image') {
-                    const imgSrc = msg.imageUrl || msg.imageThumb;
+                    const imgSrc = msg.imageUrl || getRuntimeMedia(msg.id)?.url || msg.imageThumb;
                     const isCameraPhoto = msg.imageSource === 'camera';
                     const aspectRatio =
                       msg.imageWidth && msg.imageHeight
@@ -1465,6 +1470,17 @@ export function ChatRoomView({
                                 alt={isPeerHidden ? 'Hidden photo — tap to view' : msg.imageName || 'Shared photo'}
                                 loading="lazy"
                                 draggable={!isProtectedPhoto && !isPeerHidden}
+                                onError={(e) => {
+                                  const el = e.currentTarget;
+                                  const runtimeFallback = getRuntimeMedia(msg.id)?.url;
+                                  if (runtimeFallback && el.src !== runtimeFallback) {
+                                    el.src = runtimeFallback;
+                                    return;
+                                  }
+                                  if (msg.imageThumb && el.src !== msg.imageThumb) {
+                                    el.src = msg.imageThumb;
+                                  }
+                                }}
                                 onContextMenu={(e) => {
                                   if (isProtectedPhoto || isPeerHidden) e.preventDefault();
                                 }}
@@ -2437,17 +2453,55 @@ export function ChatRoomView({
                   if (lightboxProtected) e.preventDefault();
                 }}
               >
-                <img
-                  src={lightboxMsg.imageUrl || lightboxMsg.imageThumb}
-                  alt={lightboxMsg.imageName || 'Shared photo'}
-                  draggable={!lightboxProtected}
-                  onContextMenu={(e) => {
-                    if (lightboxProtected) e.preventDefault();
-                  }}
-                  className={`max-h-[82vh] max-w-full rounded-xl object-contain transition-all duration-150 ${
-                    lightboxProtected ? 'protected-media pointer-events-none select-none' : ''
-                  } ${privacyShielded ? 'blur-2xl brightness-0' : ''}`}
-                />
+                {(() => {
+                  const runtimeSrc = getRuntimeMedia(lightboxMsg.id)?.url;
+                  const activeLightboxSrc =
+                    lightboxFallbackSrc ||
+                    runtimeSrc ||
+                    lightboxMsg.imageUrl ||
+                    lightboxMsg.imageThumb;
+                  if (!activeLightboxSrc || lightboxLoadFailed) {
+                    return (
+                      <div className="flex h-64 w-72 flex-col items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-900/90 px-4 text-center text-xs text-zinc-400">
+                        <ImageIcon className="h-8 w-8 text-zinc-500" aria-hidden="true" />
+                        <span>Photo unavailable</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <img
+                      key={lightboxMsg.id}
+                      src={activeLightboxSrc}
+                      alt={lightboxMsg.imageName || 'Shared photo'}
+                      draggable={!lightboxProtected}
+                      onError={() => {
+                        if (
+                          runtimeSrc &&
+                          activeLightboxSrc !== runtimeSrc &&
+                          lightboxFallbackSrc !== runtimeSrc
+                        ) {
+                          setLightboxFallbackSrc(runtimeSrc);
+                          return;
+                        }
+                        if (
+                          lightboxMsg.imageThumb &&
+                          activeLightboxSrc !== lightboxMsg.imageThumb &&
+                          lightboxFallbackSrc !== lightboxMsg.imageThumb
+                        ) {
+                          setLightboxFallbackSrc(lightboxMsg.imageThumb);
+                          return;
+                        }
+                        setLightboxLoadFailed(true);
+                      }}
+                      onContextMenu={(e) => {
+                        if (lightboxProtected) e.preventDefault();
+                      }}
+                      className={`max-h-[82vh] max-w-full rounded-xl object-contain transition-all duration-150 ${
+                        lightboxProtected ? 'protected-media pointer-events-none select-none' : ''
+                      } ${privacyShielded ? 'blur-2xl brightness-0' : ''}`}
+                    />
+                  );
+                })()}
 
                 {lightboxProtected && (
                   <>

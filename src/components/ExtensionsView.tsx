@@ -37,13 +37,25 @@ interface ExtensionsViewProps {
   onStopPinnedSite: () => void;
 }
 
-const PIP_BAR_HEIGHT = 24;
-const PIP_PILL_WIDTH = 176;
-const PIP_PILL_HEIGHT = 44;
-const PIP_PILL_THUMB_WIDTH = 64;
-const PIP_PILL_THUMB_HEIGHT = 36;
-const PIP_TALL_WIDTH = 204;
-const PIP_TALL_PREVIEW_MAX_HEIGHT = 168;
+const PIP_BAR_HEIGHT_MOBILE = 28;
+const PIP_BAR_HEIGHT_DESKTOP = 30;
+const PIP_PILL_WIDTH_MOBILE = 208;
+const PIP_PILL_HEIGHT_MOBILE = 52;
+const PIP_PILL_THUMB_WIDTH_MOBILE = 80;
+const PIP_PILL_THUMB_HEIGHT_MOBILE = 44;
+
+const PIP_PILL_WIDTH_DESKTOP = 280;
+const PIP_PILL_HEIGHT_DESKTOP = 64;
+const PIP_PILL_THUMB_WIDTH_DESKTOP = 108;
+const PIP_PILL_THUMB_HEIGHT_DESKTOP = 56;
+
+const PIP_TALL_WIDTH_MOBILE = 244;
+const PIP_TALL_PREVIEW_MIN_HEIGHT_MOBILE = 236;
+const PIP_TALL_PREVIEW_MAX_HEIGHT_MOBILE = 276;
+
+const PIP_TALL_WIDTH_DESKTOP = 480;
+const PIP_TALL_PREVIEW_MIN_HEIGHT_DESKTOP = 340;
+const PIP_TALL_PREVIEW_MAX_HEIGHT_DESKTOP = 390;
 
 function isYouTubeVideoCropSite(site: ExtensionSite): boolean {
   return site.id === 'ext_default_youtube_advance' || /youtubeadvace/i.test(site.url);
@@ -136,6 +148,18 @@ export function ExtensionsView({
   }, [isVisible, isDesktop]);
 
   const isPill = pipSize === 'pill';
+  const pipBarHeight = isDesktop ? PIP_BAR_HEIGHT_DESKTOP : PIP_BAR_HEIGHT_MOBILE;
+  const pillWidth = isDesktop ? PIP_PILL_WIDTH_DESKTOP : PIP_PILL_WIDTH_MOBILE;
+  const pillHeight = isDesktop ? PIP_PILL_HEIGHT_DESKTOP : PIP_PILL_HEIGHT_MOBILE;
+  const pillThumbWidth = isDesktop ? PIP_PILL_THUMB_WIDTH_DESKTOP : PIP_PILL_THUMB_WIDTH_MOBILE;
+  const pillThumbHeight = isDesktop ? PIP_PILL_THUMB_HEIGHT_DESKTOP : PIP_PILL_THUMB_HEIGHT_MOBILE;
+  const maxAvailablePipWidth =
+    typeof window !== 'undefined' ? Math.max(200, window.innerWidth - 24) : 480;
+  const pipTallWidth = Math.min(
+    isDesktop ? PIP_TALL_WIDTH_DESKTOP : PIP_TALL_WIDTH_MOBILE,
+    maxAvailablePipWidth
+  );
+
   const isPinnedYouTubeCrop =
     Boolean(pinnedSite && isYouTubeVideoCropSite(pinnedSite)) && viewportSize.width < 1024;
   const cropSidePx = viewportSize.width >= 640 ? 24 : 12;
@@ -143,17 +167,38 @@ export function ExtensionsView({
     ? Math.max(200, viewportSize.width - cropSidePx * 2)
     : Math.max(200, viewportSize.width);
 
-  const pipWidth = isPill ? PIP_PILL_WIDTH : PIP_TALL_WIDTH;
-  const tallPreviewHeight = isPinnedYouTubeCrop
-    ? Math.round((PIP_TALL_WIDTH * 9) / 16)
-    : Math.max(
-        136,
-        Math.min(
-          PIP_TALL_PREVIEW_MAX_HEIGHT,
-          Math.round(viewportSize.height * (PIP_TALL_WIDTH / Math.max(200, viewportSize.width)))
-        )
-      );
-  const pipHeight = isPill ? PIP_PILL_HEIGHT : PIP_BAR_HEIGHT + tallPreviewHeight;
+  const pipWidth = isPill ? pillWidth : pipTallWidth;
+  const maxAvailableTallH =
+    typeof window !== 'undefined'
+      ? Math.max(180, window.innerHeight - pipBarHeight - 28)
+      : 390;
+  const tallPreviewMinH = Math.min(
+    isDesktop ? PIP_TALL_PREVIEW_MIN_HEIGHT_DESKTOP : PIP_TALL_PREVIEW_MIN_HEIGHT_MOBILE,
+    maxAvailableTallH
+  );
+  const tallPreviewMaxH = Math.min(
+    isDesktop ? PIP_TALL_PREVIEW_MAX_HEIGHT_DESKTOP : PIP_TALL_PREVIEW_MAX_HEIGHT_MOBILE,
+    maxAvailableTallH
+  );
+  const scaledTallHeight = Math.round(
+    viewportSize.height * (pipTallWidth / Math.max(200, viewportSize.width))
+  );
+  const tallPreviewHeight = Math.max(
+    tallPreviewMinH,
+    Math.min(tallPreviewMaxH, scaledTallHeight)
+  );
+  const pipHeight = isPill ? pillHeight : pipBarHeight + tallPreviewHeight;
+
+  useEffect(() => {
+    if (!pipPos || typeof window === 'undefined') return;
+    const maxX = Math.max(8, window.innerWidth - pipWidth - 8);
+    const maxY = Math.max(8, window.innerHeight - pipHeight - 8);
+    const clampedX = Math.min(maxX, Math.max(8, pipPos.x));
+    const clampedY = Math.min(maxY, Math.max(8, pipPos.y));
+    if (clampedX !== pipPos.x || clampedY !== pipPos.y) {
+      setPipPos({ x: clampedX, y: clampedY });
+    }
+  }, [pipPos, pipWidth, pipHeight]);
 
   const handleAddSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -230,8 +275,8 @@ export function ExtensionsView({
     const nextSize = pipSize === 'pill' ? 'tall' : 'pill';
     setPipSize(nextSize);
     if (pipPos && typeof window !== 'undefined') {
-      const nextW = nextSize === 'tall' ? PIP_TALL_WIDTH : PIP_PILL_WIDTH;
-      const nextH = nextSize === 'tall' ? PIP_BAR_HEIGHT + tallPreviewHeight : PIP_PILL_HEIGHT;
+      const nextW = nextSize === 'tall' ? pipTallWidth : pillWidth;
+      const nextH = nextSize === 'tall' ? pipBarHeight + tallPreviewHeight : pillHeight;
       const maxX = Math.max(8, window.innerWidth - nextW - 8);
       const maxY = Math.max(8, window.innerHeight - nextH - 8);
       setPipPos({
@@ -644,13 +689,16 @@ export function ExtensionsView({
           isThisPip && isYouTubeVideoCropSite(site) && viewportSize.width < 1024;
         const hostCropContentW = isVideoCropped ? cropContentWidth : Math.max(200, viewportSize.width);
         const hostScale = isPill
-          ? PIP_PILL_THUMB_WIDTH / hostCropContentW
-          : PIP_TALL_WIDTH / hostCropContentW;
+          ? pillThumbWidth / hostCropContentW
+          : pipTallWidth / hostCropContentW;
         const hostOffsetX = isVideoCropped ? Math.round(cropSidePx * hostScale) : 0;
         const hostOffsetY = isVideoCropped ? Math.round(68 * hostScale) : 0;
-        const hostTallPreviewH = isVideoCropped
-          ? Math.round((PIP_TALL_WIDTH * 9) / 16)
-          : tallPreviewHeight;
+        const hostTallPreviewH = tallPreviewHeight;
+        const activePipBoxH = isPill ? pillThumbHeight : hostTallPreviewH;
+        const hostInnerHeight = Math.max(
+          220,
+          Math.ceil((activePipBoxH + hostOffsetY) / Math.max(0.05, hostScale))
+        );
 
         const hostClass = isThisPip
           ? `fixed z-[65] flex overflow-hidden border shadow-2xl shadow-black/30 opacity-100 ${
@@ -678,7 +726,7 @@ export function ExtensionsView({
               ...(isThisPip
                 ? {
                     width: `${pipWidth}px`,
-                    height: `${isPill ? PIP_PILL_HEIGHT : PIP_BAR_HEIGHT + hostTallPreviewH}px`,
+                    height: `${isPill ? pillHeight : pipBarHeight + hostTallPreviewH}px`,
                   }
                 : {}),
               ...(isThisPip && pipPos ? { left: `${pipPos.x}px`, top: `${pipPos.y}px` } : {}),
@@ -694,21 +742,28 @@ export function ExtensionsView({
               style={{
                 backgroundColor: 'var(--app-surface)',
                 borderColor: 'var(--app-border)',
+                height: isThisPip && !isPill ? `${pipBarHeight}px` : undefined,
               }}
               className={
                 !isThisPip
                   ? 'hidden'
                   : isPill
-                    ? 'relative z-20 flex h-full min-w-0 flex-1 cursor-grab select-none touch-none items-center justify-between gap-1 pr-1.5 active:cursor-grabbing'
-                    : 'relative z-20 flex h-6 shrink-0 cursor-grab select-none touch-none items-center justify-between gap-1.5 border-b px-2 active:cursor-grabbing'
+                    ? 'relative z-20 flex h-full min-w-0 flex-1 cursor-grab select-none touch-none items-center justify-between gap-1.5 pr-2 active:cursor-grabbing'
+                    : 'relative z-20 flex shrink-0 cursor-grab select-none touch-none items-center justify-between gap-1.5 border-b px-2.5 active:cursor-grabbing'
               }
             >
-              <div className="flex min-w-0 items-center gap-1">
+              <div className="flex min-w-0 items-center gap-1.5">
                 <span
                   aria-hidden="true"
                   className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500 animate-pulse"
                 />
-                <span className="truncate text-[11px] font-semibold">{site.name}</span>
+                <span
+                  className={`truncate font-semibold ${
+                    isDesktop ? 'text-xs' : 'text-[11px]'
+                  }`}
+                >
+                  {site.name}
+                </span>
               </div>
 
               <button
@@ -716,23 +771,25 @@ export function ExtensionsView({
                 onClick={handleTogglePipSize}
                 aria-label={isPill ? 'Make popup bigger' : 'Shrink popup to pill'}
                 title={isPill ? 'Make bigger' : 'Make smaller'}
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[var(--app-text-muted)] transition-colors hover:bg-black/5 hover:text-[var(--app-text)] dark:hover:bg-white/10"
+                className={`flex shrink-0 items-center justify-center rounded-md text-[var(--app-text-muted)] transition-colors hover:bg-black/5 hover:text-[var(--app-text)] dark:hover:bg-white/10 ${
+                  isDesktop ? 'h-6 w-6' : 'h-5 w-5'
+                }`}
               >
                 {isPill ? (
-                  <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                  <Maximize2 className={isDesktop ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden="true" />
                 ) : (
-                  <Minimize2 className="h-3 w-3" aria-hidden="true" />
+                  <Minimize2 className={isDesktop ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden="true" />
                 )}
               </button>
             </div>
 
-            {/* Viewport container: full layout size preserved inside CSS scale & cropped cleanly to video area in popup */}
+            {/* Viewport container: full layout size preserved inside CSS scale & fills 100% of popup box height */}
             <div
               style={
                 isThisPip && isPill
-                  ? { width: `${PIP_PILL_THUMB_WIDTH}px`, height: `${PIP_PILL_THUMB_HEIGHT}px` }
+                  ? { width: `${pillThumbWidth}px`, height: `${pillThumbHeight}px` }
                   : isThisPip
-                    ? { width: `${PIP_TALL_WIDTH}px`, height: `${hostTallPreviewH}px` }
+                    ? { width: `${pipTallWidth}px`, height: `${hostTallPreviewH}px` }
                     : undefined
               }
               className={
@@ -748,7 +805,7 @@ export function ExtensionsView({
                   isThisPip
                     ? {
                         width: `${viewportSize.width}px`,
-                        height: `${viewportSize.height}px`,
+                        height: `${hostInnerHeight}px`,
                         transform: `translate3d(${-hostOffsetX}px, ${-hostOffsetY}px, 0px) scale(${hostScale})`,
                         transformOrigin: 'top left',
                         willChange: 'transform',
