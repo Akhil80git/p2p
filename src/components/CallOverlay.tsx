@@ -78,12 +78,13 @@ export function CallOverlay({
       if (audioEl.srcObject !== remoteStream) {
         audioEl.srcObject = remoteStream;
       }
+      audioEl.muted = false;
       audioEl.volume = speakerOn ? 1 : 0.35;
       void audioEl.play().catch(() => {});
     } else {
       audioEl.srcObject = null;
     }
-  }, [remoteStream, speakerOn]);
+  }, [remoteStream, speakerOn, call.phase, minimized]);
 
   const hasRemoteVideo = Boolean(
     remoteStream &&
@@ -139,7 +140,12 @@ export function CallOverlay({
   return (
     <>
       {/* Hidden persistent remote audio sink keeps HD audio uninterrupted across view transitions */}
-      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+      <audio
+        ref={remoteAudioRef}
+        autoPlay
+        playsInline
+        className="pointer-events-none fixed h-0 w-0 opacity-0"
+      />
 
       {minimized ? (
         <div

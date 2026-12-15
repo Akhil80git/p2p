@@ -5,8 +5,6 @@ import App from './App.tsx';
 import './index.css';
 import { applyAppearanceToDocument, loadAppearanceSettings } from './utils/themeSettings';
 
-import { callTonePlayer } from './utils/callAudio';
-
 applyAppearanceToDocument(loadAppearanceSettings());
 
 function lockPortraitOrientation() {
@@ -28,12 +26,6 @@ document.addEventListener('visibilitychange', () => {
     lockPortraitOrientation();
   }
 });
-
-const unlockAudioOnce = () => {
-  callTonePlayer.unlock();
-};
-window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
-window.addEventListener('keydown', unlockAudioOnce, { passive: true });
 
 registerSW({
   immediate: true,

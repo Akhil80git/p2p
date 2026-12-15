@@ -615,9 +615,9 @@ export async function showIncomingCallSystemNotification(params: {
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
     tag: `blinkqr-call-${params.callId}`,
-    renotify: true,
+    renotify: false,
     requireInteraction: true,
-    vibrate: [500, 200, 500, 200, 500, 200, 500],
+    vibrate: [160, 70, 160],
     actions: [
       { action: 'answer', title: 'Answer' },
       { action: 'decline', title: 'Decline' },
@@ -637,6 +637,33 @@ export async function showIncomingCallSystemNotification(params: {
   };
 
   await dispatchSystemNotification(params.callerName || 'Incoming call', opts, params.peerId);
+}
+
+export async function showMissedCallSystemNotification(params: {
+  callId: string;
+  peerId: string;
+  callerName: string;
+  mode: 'audio' | 'video';
+}): Promise<void> {
+  if (!isNotificationsActive()) return;
+
+  await closeCallSystemNotification(params.callId);
+
+  await dispatchSystemNotification(
+    params.callerName || 'P2PChat',
+    {
+      body: params.mode === 'video' ? 'Missed video call' : 'Missed audio call',
+      icon: '/pwa-192x192.png',
+      badge: '/pwa-192x192.png',
+      tag: params.callId ? `blinkqr-missed-${params.callId}` : 'blinkqr-missed-call',
+      renotify: false,
+      data: {
+        url: params.peerId ? `/?openChat=${encodeURIComponent(params.peerId)}` : '/',
+        peerId: params.peerId,
+      },
+    },
+    params.peerId
+  );
 }
 
 export async function closeCallSystemNotification(callId: string): Promise<void> {

@@ -439,9 +439,9 @@ swSelf.addEventListener('push', (event) => {
           icon: '/pwa-192x192.png',
           badge: '/pwa-192x192.png',
           tag: callId ? `blinkqr-call-${callId}` : peerId ? `blinkqr-call-${peerId}` : 'blinkqr-call',
-          renotify: true,
+          renotify: false,
           requireInteraction: true,
-          vibrate: [500, 200, 500, 200, 500, 200, 500, 200, 500],
+          vibrate: [160, 70, 160],
           actions: [
             { action: 'answer', title: 'Answer' },
             { action: 'decline', title: 'Decline' },

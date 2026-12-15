@@ -24,6 +24,7 @@ import {
   closeCallSystemNotification,
   sendRemoteWebPush,
   showIncomingCallSystemNotification,
+  showMissedCallSystemNotification,
 } from '../utils/notifications';
 import { peerIdToUsername } from '../utils/userDirectory';
 import type { CallWirePacket } from './usePeerChat';
@@ -97,7 +98,6 @@ export function usePeerCall({
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const outgoingTimeoutRef = useRef<number | null>(null);
   const outgoingRetryTimerRef = useRef<number | null>(null);
-  const outgoingRingPushTimerRef = useRef<number | null>(null);
   const reconnectGraceTimerRef = useRef<number | null>(null);
   const mediaCloseGraceTimerRef = useRef<number | null>(null);
   const endedCallIdsRef = useRef<Set<string>>(new Set());
@@ -207,10 +207,6 @@ export function usePeerCall({
     if (outgoingRetryTimerRef.current !== null) {
       window.clearTimeout(outgoingRetryTimerRef.current);
       outgoingRetryTimerRef.current = null;
-    }
-    if (outgoingRingPushTimerRef.current !== null) {
-      window.clearInterval(outgoingRingPushTimerRef.current);
-      outgoingRingPushTimerRef.current = null;
     }
     if (reconnectGraceTimerRef.current !== null) {
       window.clearTimeout(reconnectGraceTimerRef.current);
@@ -496,6 +492,10 @@ export function usePeerCall({
         if (activeCallRef.current?.callId !== callId) return;
         remoteStreamRef.current = stream;
         setRemoteStream(stream);
+        stream.onaddtrack = () => {
+          if (activeCallRef.current?.callId !== callId) return;
+          setRemoteStream(new MediaStream(stream.getTracks()));
+        };
         markConnected();
       });
 
@@ -690,35 +690,18 @@ export function usePeerCall({
 
       sendInviteBundle();
 
-      // Dispatch high-urgency Web Push immediately and re-ring every 5s while ringing
-      // so closed-app recipients keep getting ring/vibrate alerts until answered or cut.
+      // Send a single incoming call Web Push notification (no repeated ping spam)
       if (peerUsername && senderUser) {
-        const sendCallRingPush = () => {
-          void sendRemoteWebPush({
-            toUsername: peerUsername,
-            fromUsername: senderUser,
-            title: senderName,
-            body: mode === 'video' ? 'Incoming HD video call' : 'Incoming HD audio call',
-            peerId: ownPeerIdRef.current,
-            kind: 'call',
-            callId,
-            callMode: mode,
-          });
-        };
-        sendCallRingPush();
-        let ringCount = 0;
-        outgoingRingPushTimerRef.current = window.setInterval(() => {
-          const cur = activeCallRef.current;
-          if (!cur || cur.callId !== callId || cur.phase !== 'outgoing' || ringCount >= 7) {
-            if (outgoingRingPushTimerRef.current !== null) {
-              window.clearInterval(outgoingRingPushTimerRef.current);
-              outgoingRingPushTimerRef.current = null;
-            }
-            return;
-          }
-          ringCount += 1;
-          sendCallRingPush();
-        }, 5000);
+        void sendRemoteWebPush({
+          toUsername: peerUsername,
+          fromUsername: senderUser,
+          title: senderName,
+          body: mode === 'video' ? 'Incoming HD video call' : 'Incoming HD audio call',
+          peerId: ownPeerIdRef.current,
+          kind: 'call',
+          callId,
+          callMode: mode,
+        });
       }
 
       // Retry live PeerJS invite once shortly after connection opens if still waiting
@@ -1046,7 +1029,9 @@ export function usePeerCall({
           }
           case 'call-accept': {
             const cur = activeCallRef.current;
-            if (!cur || cur.callId !== packet.callId) return;
+            if (!cur || cur.callId !== packet.callId || cur.phase === 'connected' || mediaConnRef.current) {
+              return;
+            }
             clearTimers();
             callTonePlayer.stop();
             setActiveCall((prev) =>
@@ -1073,18 +1058,32 @@ export function usePeerCall({
             void closeCallSystemNotification(packet.callId);
             const cur = activeCallRef.current;
             if (cur && cur.callId === packet.callId) {
+              const wasUnansweredIncoming = cur.phase === 'incoming';
               finalizeCallEnd(
                 packet.callId,
-                cur.phase === 'incoming' ? 'missed' : 'ended',
+                wasUnansweredIncoming ? 'missed' : 'ended',
                 false
               );
+              if (wasUnansweredIncoming && typeof document !== 'undefined' && document.hidden) {
+                void showMissedCallSystemNotification({
+                  callId: packet.callId,
+                  peerId: cur.peerId,
+                  callerName: cur.peerName,
+                  mode: cur.mode,
+                });
+              }
             }
             break;
           }
           case 'call-media-state': {
             setActiveCall((prev) =>
               prev && prev.callId === packet.callId
-                ? { ...prev, remoteMuted: packet.muted, remoteVideoOff: packet.videoOff }
+                ? {
+                    ...prev,
+                    mode: !packet.videoOff && prev.mode === 'audio' ? 'video' : prev.mode,
+                    remoteMuted: packet.muted,
+                    remoteVideoOff: packet.videoOff,
+                  }
                 : prev
             );
             break;
@@ -1156,7 +1155,9 @@ export function usePeerCall({
           break;
         case 'accept': {
           const cur = activeCallRef.current;
-          if (!cur || cur.callId !== sig.callId || cur.phase === 'connected') return;
+          if (!cur || cur.callId !== sig.callId || cur.phase === 'connected' || mediaConnRef.current) {
+            return;
+          }
           clearTimers();
           callTonePlayer.stop();
           setActiveCall((prev) =>
@@ -1164,9 +1165,7 @@ export function usePeerCall({
               ? { ...prev, phase: 'connecting', statusText: 'Connecting HD…' }
               : prev
           );
-          if (!mediaConnRef.current) {
-            dialPeerMedia(cur.peerId, cur.callId, cur.mode);
-          }
+          dialPeerMedia(cur.peerId, cur.callId, cur.mode);
           break;
         }
         case 'decline': {
@@ -1181,11 +1180,20 @@ export function usePeerCall({
           void closeCallSystemNotification(sig.callId);
           const cur = activeCallRef.current;
           if (cur && cur.callId === sig.callId) {
+            const wasUnansweredIncoming = cur.phase === 'incoming';
             finalizeCallEnd(
               sig.callId,
-              cur.phase === 'incoming' ? 'missed' : 'ended',
+              wasUnansweredIncoming ? 'missed' : 'ended',
               false
             );
+            if (wasUnansweredIncoming && typeof document !== 'undefined' && document.hidden) {
+              void showMissedCallSystemNotification({
+                callId: sig.callId,
+                peerId: cur.peerId,
+                callerName: cur.peerName,
+                mode: cur.mode,
+              });
+            }
           }
           break;
         }
