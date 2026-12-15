@@ -1,0 +1,11 @@
+node_modules/
+build/
+dist/
+dev-dist/
+radata/
+public/assets/aistudio/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
