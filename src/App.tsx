@@ -174,6 +174,7 @@ export default function App() {
   );
   const [mainExtensionId, setMainExtensionId] = useState<string | null>(null);
   const [pinnedExtensionId, setPinnedExtensionId] = useState<string | null>(null);
+  const inPlacePinRef = useRef(false);
   const hasRunningExtension = Boolean(mainExtensionId || pinnedExtensionId);
 
   useEffect(() => {
@@ -192,6 +193,7 @@ export default function App() {
 
   const handleSelectExtensionSite = useCallback(
     (id: string) => {
+      inPlacePinRef.current = false;
       if (id === pinnedExtensionId) {
         setPinnedExtensionId(null);
         setMainExtensionId(id);
@@ -202,6 +204,7 @@ export default function App() {
         const looksLikeMedia =
           curSite &&
           (curSite.id === 'ext_default_youtube_advance' ||
+            curSite.id === 'ext_default_yt_music_gamma' ||
             /youtube|music|spotify|radio|audio/i.test(`${curSite.name} ${curSite.url}`));
         if (looksLikeMedia) {
           setPinnedExtensionId(mainExtensionId);
@@ -214,12 +217,14 @@ export default function App() {
 
   const handlePinMainExtensionInPlace = useCallback(() => {
     if (mainExtensionId) {
+      inPlacePinRef.current = true;
       setPinnedExtensionId(mainExtensionId);
       setMainExtensionId(null);
     }
   }, [mainExtensionId]);
 
   const handleMinimizeExtensionToPopup = useCallback(() => {
+    inPlacePinRef.current = false;
     if (!pinnedExtensionId && mainExtensionId) {
       setPinnedExtensionId(mainExtensionId);
       setMainExtensionId(null);
@@ -232,6 +237,7 @@ export default function App() {
   }, []);
 
   const handleStopPinnedExtension = useCallback(() => {
+    inPlacePinRef.current = false;
     setPinnedExtensionId(null);
   }, []);
 
@@ -245,12 +251,20 @@ export default function App() {
     !showProfileModal &&
     !showInstallGuide;
 
-  // Automatically promote any running main Extension site to the floating top popup
-  // whenever the user navigates to Chats, Online, Settings, or opens a chat—no drop-down click required.
+  // Automatically promote any running main Extension site to the floating top popup when leaving Extensions,
+  // and restore it seamlessly into the main view when returning to Extensions (so music/video stays open without re-tapping).
   useEffect(() => {
-    if (!isExtensionSurfaceVisible && mainExtensionId && !pinnedExtensionId) {
-      setPinnedExtensionId(mainExtensionId);
-      setMainExtensionId(null);
+    if (isExtensionSurfaceVisible) {
+      if (!mainExtensionId && pinnedExtensionId && !inPlacePinRef.current) {
+        setMainExtensionId(pinnedExtensionId);
+        setPinnedExtensionId(null);
+      }
+    } else {
+      inPlacePinRef.current = false;
+      if (mainExtensionId && !pinnedExtensionId) {
+        setPinnedExtensionId(mainExtensionId);
+        setMainExtensionId(null);
+      }
     }
   }, [isExtensionSurfaceVisible, mainExtensionId, pinnedExtensionId]);
 
@@ -750,7 +764,13 @@ export default function App() {
             isInstallable={isInstallable}
             onSelectTab={(tab) => {
               setSplitVoiceOpen(false);
-              if (tab === 'extensions' && activeTab === 'extensions' && !splitVoiceOpen && hasRunningExtension) {
+              if (
+                tab === 'extensions' &&
+                activeTab === 'extensions' &&
+                !activePeerId &&
+                !splitVoiceOpen &&
+                hasRunningExtension
+              ) {
                 handleMinimizeExtensionToPopup();
                 return;
               }

@@ -39,12 +39,12 @@ interface ExtensionsViewProps {
 
 const PIP_BAR_HEIGHT_MOBILE = 28;
 const PIP_BAR_HEIGHT_DESKTOP = 30;
-const PIP_PILL_WIDTH_MOBILE = 208;
+const PIP_PILL_WIDTH_MOBILE = 222;
 const PIP_PILL_HEIGHT_MOBILE = 52;
 const PIP_PILL_THUMB_WIDTH_MOBILE = 80;
 const PIP_PILL_THUMB_HEIGHT_MOBILE = 44;
 
-const PIP_PILL_WIDTH_DESKTOP = 280;
+const PIP_PILL_WIDTH_DESKTOP = 296;
 const PIP_PILL_HEIGHT_DESKTOP = 64;
 const PIP_PILL_THUMB_WIDTH_DESKTOP = 108;
 const PIP_PILL_THUMB_HEIGHT_DESKTOP = 56;
@@ -766,21 +766,35 @@ export function ExtensionsView({
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={handleTogglePipSize}
-                aria-label={isPill ? 'Make popup bigger' : 'Shrink popup to pill'}
-                title={isPill ? 'Make bigger' : 'Make smaller'}
-                className={`flex shrink-0 items-center justify-center rounded-md text-[var(--app-text-muted)] transition-colors hover:bg-black/5 hover:text-[var(--app-text)] dark:hover:bg-white/10 ${
-                  isDesktop ? 'h-6 w-6' : 'h-5 w-5'
-                }`}
-              >
-                {isPill ? (
-                  <Maximize2 className={isDesktop ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden="true" />
-                ) : (
-                  <Minimize2 className={isDesktop ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden="true" />
-                )}
-              </button>
+              <div className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={handleTogglePipSize}
+                  aria-label={isPill ? 'Make popup bigger' : 'Shrink popup to pill'}
+                  title={isPill ? 'Make bigger' : 'Make smaller'}
+                  className={`flex shrink-0 items-center justify-center rounded-md text-[var(--app-text-muted)] transition-colors hover:bg-black/5 hover:text-[var(--app-text)] dark:hover:bg-white/10 ${
+                    isDesktop ? 'h-6 w-6' : 'h-5 w-5'
+                  }`}
+                >
+                  {isPill ? (
+                    <Maximize2 className={isDesktop ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden="true" />
+                  ) : (
+                    <Minimize2 className={isDesktop ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden="true" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onStopPinnedSite}
+                  aria-label={`Close ${site.name} popup`}
+                  title="Close popup"
+                  className={`flex shrink-0 items-center justify-center rounded-md text-[var(--app-text-muted)] transition-colors hover:bg-rose-500/15 hover:text-rose-500 dark:hover:text-rose-300 ${
+                    isDesktop ? 'h-6 w-6' : 'h-5 w-5'
+                  }`}
+                >
+                  <X className={isDesktop ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden="true" />
+                </button>
+              </div>
             </div>
 
             {/* Viewport container: full layout size preserved inside CSS scale & fills 100% of popup box height */}
